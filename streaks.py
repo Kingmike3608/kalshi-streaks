@@ -666,7 +666,7 @@ function drawSlip(){
 }
 // Suggested parlays: for each target payout, the mix of streaks shown (2 to 6 legs, one per player)
 // that pays between the target and 20% above it, preferring the strongest weakest leg, then fewer legs, then the closest payout.
-const TARGETS=[1.5,2,3],MAX_SUG_LEGS=6,CANDS=20;
+const TARGETS=[1.5,2,3,5],MAX_SUG_LEGS=6,CANDS=20;
 function suggest(rows,T){
   const seen=new Set(),c=[];
   for(const r of [...rows].sort(SORTS.streak)){if(!r.ask||r.ask>=1||seen.has(r.name))continue;seen.add(r.name);c.push(r);if(c.length>=CANDS)break}

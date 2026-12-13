@@ -10,7 +10,7 @@ python3 streaks.py --selftest  # check the streak math
 python3 streaks.py --sample    # write sample.html with made-up data to test the layout offline
 ```
 
-Suggested parlays near 1.5×, 2× and 3× sit above the list, built from the streaks on screen: 2 to 6 legs, one per player, paying up to 20% over the target, with the longest shortest-streak preferred. Tap **Use this** to load one, or **Add** on any streak to build your own. The slip at the bottom shows the combined YES price and what a stake would pay, warns when the same player appears twice, and copies the tickers. It is saved in your browser until you clear it.
+Suggested parlays near 1.5×, 2×, 3× and 5× sit above the list, built from the streaks on screen: 2 to 6 legs, one per player, paying up to 20% over the target, with the longest shortest-streak preferred. Tap **Use this** to load one, or **Add** on any streak to build your own. The slip at the bottom shows the combined YES price and what a stake would pay, warns when the same player appears twice, and copies the tickers. It is saved in your browser until you clear it.
 
 To rebuild the live page now, open the Actions tab, pick **Streaks page** and click **Run workflow**.
 
