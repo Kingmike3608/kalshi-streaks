@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -45,18 +45,18 @@ def total(*names):
 
 # series -> (label, stat from one game log row); a stat of None means the player has no such column
 LEAGUES = {
-    "NBA": dict(path="basketball/nba", code="NBA", days=1, min_games=5, min_h2h=3, series={
+    "NBA": dict(path="basketball/nba", code="NBA", days=1, injuries=True, min_games=5, min_h2h=3, series={
         "KXNBAPTS": ("Points", first("points")),
         "KXNBAREB": ("Rebounds", first("totalRebounds")),
         "KXNBAAST": ("Assists", first("assists")),
         "KXNBA3PT": ("3PTM", first("threePointFieldGoalsMade")),
     }),
-    "NHL": dict(path="hockey/nhl", code="NHL", days=1, min_games=5, min_h2h=3, series={
+    "NHL": dict(path="hockey/nhl", code="NHL", days=1, injuries=True, min_games=5, min_h2h=3, series={
         "KXNHLGOAL": ("Goals", first("goals")),
         "KXNHLAST": ("Assists", first("assists")),
         "KXNHLPTS": ("Points", first("points")),
     }),
-    "NFL": dict(path="football/nfl", code="NFL", days=7, min_games=4, min_h2h=2, series={
+    "NFL": dict(path="football/nfl", code="NFL", days=7, injuries=True, min_games=4, min_h2h=2, series={
         "KXNFLPASSYDS": ("Pass Yds", first("passingYards")),
         "KXNFLRSHYDS": ("Rush Yds", first("rushingYards")),
         "KXNFLRECYDS": ("Rec Yds", first("receivingYards")),
@@ -146,11 +146,87 @@ def espn_games(path, today, days):
         day = (today + timedelta(days=i)).strftime("%Y%m%d")
         for e in get(f"{ESPN}/{path}/scoreboard?dates={day}").get("events", []):
             teams = [dict(id=c["team"]["id"], abbr=c["team"].get("abbreviation", ""), name=c["team"].get("displayName", ""),
-                          short=c["team"].get("shortDisplayName", ""), logo=c["team"].get("logo", ""))
+                          short=c["team"].get("shortDisplayName", ""), logo=c["team"].get("logo", ""), goalie=goalie(c))
                      for c in e["competitions"][0]["competitors"]]
             if len(teams) == 2:
                 games.append(dict(id=e["id"], date=e["date"], teams=teams))
     return games
+
+
+def goalie(competitor):
+    """NHL probable starting goalie from the scoreboard: {name, ok: confirmed by the team}, or None."""
+    for p in competitor.get("probables") or []:
+        if p.get("name") == "probableStartingGoalie" and p.get("athlete"):
+            return dict(name=p["athlete"].get("displayName", ""), ok=(p.get("status") or {}).get("type") == "confirmed")
+    return None
+
+
+def injury_level(i):
+    """ESPN injury entry -> (level, label): o = out, d = doubtful, q = may play; None for players listed as active."""
+    st = (i.get("status") or "").lower()
+    fantasy = (((i.get("details") or {}).get("fantasyStatus") or {}).get("abbreviation") or "").upper()
+    if st == "active":
+        return None
+    if fantasy == "INACTIVE":
+        return "o", "Inactive"
+    if fantasy == "GTD":
+        return "q", "Game-time decision"
+    if st in ("day-to-day", "questionable"):
+        return "q", "Day-to-day" if st == "day-to-day" else "Questionable"
+    if st == "doubtful":
+        return "d", "Doubtful"
+    if "reserve" in st:
+        return "o", "Injured reserve"
+    if "suspen" in st:
+        return "o", "Suspended"
+    return "o", "Out"
+
+
+def injury_report(path):
+    """ESPN's league injury report: {team id: [{id, name, pos, lvl, st, why, ret, date, note}]}, worst first."""
+    out = {}
+    for t in get(f"{ESPN}/{path}/injuries").get("injuries", []):
+        for i in t.get("injuries", []):
+            lv = injury_level(i)
+            a = i.get("athlete") or {}
+            pid = next((m[1] for l in a.get("links", []) if (m := re.search(r"/id/(\d+)", l.get("href", "")))), None)
+            if not lv or not pid:
+                continue
+            d = i.get("details") or {}
+            out.setdefault(str(t.get("id")), []).append(dict(
+                id=pid, name=a.get("displayName", ""), pos=(a.get("position") or {}).get("abbreviation", ""),
+                lvl=lv[0], st=lv[1], why=" ".join(x for x in (d.get("side") if d.get("side") not in (None, "Not Specified") else "",
+                                                             d.get("type") or "") if x).lower(),
+                ret=(d.get("returnDate") or "")[:10], date=(i.get("date") or "")[:10],
+                note=note if len(note := (i.get("shortComment") or "").strip()) >= 20 else ""))
+    for v in out.values():
+        v.sort(key=lambda x: ("odq".index(x["lvl"]), -int(x["date"].replace("-", "") or 0)))
+    return out
+
+
+LINEUP_HOURS = (-3, 4)  # soccer starting XIs are fetched for games that kicked off up to 3h ago or start within 4h
+
+
+def soccer_lineups(path, games, now):
+    """{(game id, team id): {f: formation, xi: [[short name, position], ...]}} for games near kickoff; ESPN posts the
+    XI about an hour before."""
+    near = [g for g in games
+            if LINEUP_HOURS[0] <= (datetime.fromisoformat(g["date"].replace("Z", "+00:00")) - now).total_seconds() / 3600 <= LINEUP_HOURS[1]]
+
+    def one(g):
+        try:
+            return g, get(f"{ESPN}/{path}/summary?event={g['id']}").get("rosters") or []
+        except Exception as e:
+            print(f"  no lineup for {g['id']}: {e}", file=sys.stderr)
+            return g, []
+    out = {}
+    for g, rosters in ThreadPoolExecutor(8).map(one, near):
+        for r in rosters:
+            xi = [[(p.get("athlete") or {}).get("shortName", ""), (p.get("position") or {}).get("abbreviation", "")]
+                  for p in r.get("roster", []) if p.get("starter")]
+            if xi:
+                out[(g["id"], str((r.get("team") or {}).get("id")))] = dict(f=r.get("formation", ""), xi=xi)
+    return out
 
 
 def roster_index(path, games):
@@ -382,9 +458,27 @@ def build_league(league, cfg, today):
                 if hit:
                     rows.append(team_row("Match Goals", "Match Goals", by_id[gid], t, hit[0], hit[1], by_line[hit[0]], "total"))
     lines = game_lines(league, cfg, today, games, hist, codes, find_game)
-    print(f"{league}: {len(games)} games, {len(totals)} with a Kalshi total, {len(lines)} game lines for the ladder",
-          file=sys.stderr)
-    return rows + lines, [insight(league, g, hist, totals.get(g["id"], {})) for g in games]
+    news = {}  # (game id, team id) -> {inj, goalie, xi}
+    report = {}
+    if cfg.get("injuries"):
+        try:
+            report = injury_report(cfg["path"])
+        except Exception as e:
+            print(f"  no injury report: {e}", file=sys.stderr)
+    xis = {}
+    if cfg.get("soccer"):
+        xis = soccer_lineups(cfg["path"], games, datetime.now(timezone.utc))
+    for g in games:
+        for t in g["teams"]:
+            news[(g["id"], t["id"])] = dict(inj=report.get(t["id"], []), goalie=t.get("goalie"), xi=xis.get((g["id"], t["id"])))
+    by_pid = {i["id"]: i for v in report.values() for i in v}
+    for r in rows:
+        i = by_pid.get(r.get("pid"))
+        if i:
+            r["inj"] = {k: i[k] for k in ("lvl", "st", "why", "ret", "note")}
+    print(f"{league}: {len(games)} games, {len(totals)} with a Kalshi total, {len(lines)} game lines for the ladder, "
+          f"{sum(len(v) for v in report.values())} on the injury report, {len(xis)} lineups", file=sys.stderr)
+    return rows + lines, [insight(league, g, hist, totals.get(g["id"], {}), news) for g in games]
 
 
 def season_chance(row):
@@ -460,13 +554,14 @@ def spread(values):
     return dict(avg=round(sum(values) / len(values), 1), min=min(values), max=max(values)) if values else None
 
 
-def insight(league, g, hist, by_line):
+def insight(league, g, hist, by_line, news=None):
     """Last-10 scoring ranges for both teams, next to Kalshi's main game total (the line priced nearest 50¢)."""
     main = min(by_line.items(), key=lambda kv: abs(float(kv[1].get("yes_ask_dollars") or 0) - 0.5)) if by_line else None
     sides = []
     for t in g["teams"]:
         last = hist.get(t["id"], [])[:INSIGHT_GAMES]
-        sides.append(dict(abbr=t["abbr"], name=t["name"], logo=t["logo"], n=len(last),
+        extra = {k: v for k, v in ((news or {}).get((g["id"], t["id"])) or {}).items() if v}
+        sides.append(dict(abbr=t["abbr"], name=t["name"], logo=t["logo"], n=len(last), **extra,
                           scored=spread([x["scored"] for x in last]), allowed=spread([x["allowed"] for x in last]),
                           total=spread([x["total"] for x in last]),
                           over=sum(x["total"] >= main[0] for x in last) if main else None))
@@ -519,7 +614,7 @@ def player_rows(league, cfg, today, games):
                     continue
                 line, n = hit
                 m = by_line[line]
-                rows.append(dict(kind=kind, league=league, tab=tab, name=p["name"], team=p["team"], opp=p["opp"],
+                rows.append(dict(kind=kind, league=league, tab=tab, name=p["name"], pid=p["id"], team=p["team"], opp=p["opp"],
                                  logo=p["logo"], label=label, line=line, streak=n, ticker=m["ticker"],
                                  ask=float(m.get("yes_ask_dollars") or 0), day=str(event_date(m["event_ticker"])),
                                  an=analysis(values, line, [stat(g) for g in h2h] if kind == "form" else None)))
@@ -584,6 +679,7 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .sug .x{font:800 32px/1 var(--disp);text-align:center}
 .sug .lg{font-size:14px;min-width:0}
 .sug .lg span{white-space:nowrap}
+@media(max-width:420px){.sug .lg span{white-space:normal}}
 .sug .lg small{display:block;color:var(--mut);font-size:12.5px;margin-top:2px}
 .sug .pr{text-align:right;white-space:nowrap}.sug .pr b{display:block;font-size:16px}.sug .pr small{color:var(--mut);font-size:12px}
 .sug.none .lg{color:var(--mut)}
@@ -638,6 +734,17 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .why1{white-space:normal!important;color:var(--faint)!important}
 .lad p{margin:6px 0}
 .lad summary{cursor:pointer;font-weight:600}
+.inj{flex:none;font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 5px;border-radius:3px;line-height:1.5;white-space:nowrap}
+.inj.o{background:var(--red);color:#fff}.inj.d{background:#fdf0f1;color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}.inj.q{background:#eceff1;color:var(--ink);box-shadow:inset 0 0 0 1px var(--faint)}
+.prop span.inj{display:inline-block;font-weight:700;vertical-align:2px;margin:0 2px;color:inherit;font-size:11px}.prop span.inj.o{color:#fff}.prop span.inj.d{color:var(--red)}.prop span.inj.q{color:var(--ink)}
+.news{margin-top:10px;border-top:1px solid #eceff1;padding-top:8px;font-size:13.5px}
+.news summary{cursor:pointer;font-weight:600;color:var(--ink)}.news summary small{font-weight:400;color:var(--mut);margin-left:6px}
+.nw{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 24px;margin-top:8px}
+.nw h5{margin:6px 0 4px;font:700 13px/1.2 var(--body,inherit);text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+.nw ul{list-style:none;margin:0;padding:0}.nw li{padding:3px 0;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere}
+.nw li small{color:var(--mut)}.nw .nt{flex-basis:100%;color:var(--mut);font-size:12.5px;margin-left:0}
+.nw .xi{color:var(--ink);line-height:1.5}.nw p{margin:2px 0 6px;color:var(--mut)}
+@media(max-width:600px){.nw{grid-template-columns:minmax(0,1fr)}}
 .legstat{list-style:none;margin:10px 0 0;padding:0;font-size:14px}.legstat li{display:flex;gap:10px;align-items:baseline;padding:4px 0}
 .ls{flex:none;width:68px;text-align:center;border-radius:3px;font-size:12px;font-weight:700;padding:2px 0;background:#eceff1;color:var(--mut)}
 .ls.yes{background:var(--ink);color:#fff}.ls.no{background:var(--red);color:#fff}.ls.void{background:#fdf0f1;color:var(--red)}
@@ -897,7 +1004,7 @@ const TARGETS=[1.5,2,3,5],LONG_TARGETS=[10,20,50,100];
 function suggest(rows,T,o={}){
   const maxLegs=o.legs||6,cands=o.cands||20,hi=T*(o.slack||1.2);
   const seen=new Set(),c=[];
-  for(const r of [...rows].sort(SORTS.streak)){if(!r.ask||r.ask>=1||seen.has(r.name))continue;seen.add(r.name);c.push(r);if(c.length>=cands)break}
+  for(const r of [...rows].sort(SORTS.streak)){if(!r.ask||r.ask>=1||seen.has(r.name)||!playable(r))continue;seen.add(r.name);c.push(r);if(c.length>=cands)break}
   // most[k]: the highest payout any k more legs could add (the k cheapest asks), to drop branches that can't reach T
   const asks=c.map(r=>r.ask).sort((x,y)=>x-y),most=[1];for(let k=1;k<=maxLegs;k++)most[k]=most[k-1]/(asks[k-1]||1);
   let best=null,nodes=0;
@@ -916,7 +1023,7 @@ function suggest(rows,T,o={}){
 // Longshots: lower the minimum streak one step at a time until some mix of up to 10 legs (one per player)
 // pays between T and 25% over it; at that level take the fewest legs, then the payout closest to T.
 function suggestLong(rows,T,maxLegs=10,slack=1.25){
-  const priced=rows.filter(r=>r.ask>0&&r.ask<1),hi=T*slack;
+  const priced=rows.filter(r=>r.ask>0&&r.ask<1&&playable(r)),hi=T*slack;
   for(const k of [...new Set(priced.map(r=>r.streak))].sort((x,y)=>y-x)){
     const c=priced.filter(r=>r.streak>=k).sort((x,y)=>x.ask-y.ask);
     const names=new Set(),cheap=[];for(const r of c){if(names.has(r.name))continue;names.add(r.name);cheap.push(r.ask)}
@@ -943,7 +1050,7 @@ function quick(rows){
   const el=$('qp');
   if(rows.filter(r=>r.ask).length<1){el.innerHTML='';return}
   const sugs=TARGETS.map(T=>({T,s:suggest(rows,T)}));
-  el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below. Tap <b>Add</b> on any streak to build your own.</p>`+
+  el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below, leaving out anyone listed out or doubtful. Tap <b>Add</b> on any streak to build your own.</p>`+
     sugs.map(({T,s},i)=>s?`<div class="sug"><div class="x num">${fmtX(T)}</div>
       <div class="lg">${s.legs.map(r=>`<span>${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}</span>`).join(', ')}
         <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}</small>
@@ -956,12 +1063,28 @@ function quick(rows){
 const SORTS={streak:(a,b)=>b.streak-a.streak||b.line-a.line,line:(a,b)=>b.line-a.line||b.streak-a.streak,
   cheap:(a,b)=>(a.ask||9)-(b.ask||9)||b.streak-a.streak,dear:(a,b)=>(b.ask||0)-(a.ask||0)||b.streak-a.streak};
 function matchQ(...xs){const q=S.q.trim().toLowerCase();return !q||xs.some(x=>String(x||'').toLowerCase().includes(q))}
+// Injuries and lineups, from ESPN as of the last build. A player listed out but due back by game day counts as "may play".
+const md=d=>new Date(d+'T12:00:00').toLocaleDateString([],{month:'short',day:'numeric'});
+function injNow(i,day){if(!i)return null;if(i.lvl==='o'&&i.ret&&day&&i.ret<=day)return {...i,lvl:'q',st:'Listed out, due back '+md(i.ret)};return i}
+const INJ_SHORT={'Out':'Out','Injured reserve':'IR','Inactive':'Inactive','Suspended':'Suspended','Doubtful':'Doubtful','Game-time decision':'GTD','Day-to-day':'Day-to-day','Questionable':'Questionable'};
+const injTag=i=>i?`<span class="inj ${i.lvl}" title="${esc(i.st+(i.why?', '+i.why:'')+(i.note?'. '+i.note:''))}">${esc(INJ_SHORT[i.st]||'May play')}</span>`:'';
+const injOf=r=>r.inj&&!r.is_team?injNow(r.inj,r.day):null;
+const playable=r=>{const i=injOf(r);return !i||i.lvl==='q'};
+const fresh=i=>i.date&&(Date.parse(D.iso)-Date.parse(i.date))/864e5<=7;
+function gameOf(r){return D.games.find(g=>g.league===r.league&&g.teams.some(t=>t.abbr===r.team)&&g.teams.some(t=>t.abbr===r.opp))}
+const sideOf=(g,abbr)=>g&&g.teams.find(t=>t.abbr===abbr);
+const gday=g=>g?new Date(g.date).toLocaleDateString('en-CA',{timeZone:'America/New_York'}):D.iso;
+const nameList=(xs,max=4)=>xs.slice(0,max).join(', ')+(xs.length>max?` and ${xs.length-max} more`:'');
+function teamNews(r){// fresh injury news for both teams in a team or game leg
+  const g=gameOf(r);if(!g)return [];
+  return [r.team,r.opp].map(a=>{const t=sideOf(g,a);const xs=(t&&t.inj||[]).map(i=>injNow(i,gday(g))).filter(i=>fresh(i));
+    return xs.length?{abbr:a,xs}:null}).filter(Boolean)}
 function row(r){
   const h2h=S.kind==='h2h';
   return `<article class="row" data-k="${esc(rowKey(r))}">
     <div class="n" title="${r.streak} ${h2h?'meetings':'games'} in a row at ${r.line} or more"><b class="num">${r.streak}</b><small>${h2h?'meetings':'in a row'}</small></div>
     <div class="main" style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
-      <div class="prop">${r.line}+ ${esc(lab(r.label))} <span>${esc(r.team)} vs ${esc(r.opp)}${r.league==='NFL'?', '+esc(wday(r.day)):''}${S.league==='All'?', '+esc(r.league):''}</span></div></div>
+      <div class="prop">${r.line}+ ${esc(lab(r.label))} ${injTag(injOf(r))} <span>${esc(r.team)} vs ${esc(r.opp)}${r.league==='NFL'?', '+esc(wday(r.day)):''}${S.league==='All'?', '+esc(r.league):''}</span></div></div>
     <div class="marks">${tally(r.streak)}</div>
     <div class="price ${r.ask?'':'none'}">${r.ask?`<b class="num">YES ${cents(r.ask)}¢</b><small class="num">pays ${(1/r.ask).toFixed(2)}×</small>`:'<b>No price yet</b>'}</div>
     <div class="acts"><button type="button" class="add" aria-pressed="false">Add</button><a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" aria-label="Open ${esc(r.ticker)} on Kalshi" title="Open on Kalshi">${ICON_LINK}</a><button type="button" class="cp" data-t="${esc(r.ticker)}" aria-label="Copy ticker ${esc(r.ticker)}" title="Copy ticker">${ICON_COPY}</button></div>
@@ -1012,6 +1135,7 @@ function reason(r){const f=facts(r),bits=[`${r.streak} straight`];
   if(f.n)bits.push(`${f.hits} of ${f.n} ${r.kind==='h2h'?'meetings':'this season'}`);
   if(f.low!=null)bits.push(`closest call ${n1x(f.low)}`);
   bits.push(`Kalshi ${pct(r.ask)}`);
+  const i=injOf(r);if(i)bits.push(`injury report: ${i.st.toLowerCase()}${i.why?' ('+i.why+')':''}`);
   return bits.join(', ')}
 function flags(r){const f=facts(r),out=[],L=r.line;
   if(f.low!=null&&r.streak>1&&r.tab!=='Winner'&&f.low-L<=Math.max(0,Math.floor(L*0.1)))out.push(`Thin cushion: the closest call in the streak was ${n1x(f.low)}, ${f.low===L?'exactly on':'just over'} the ${L}+ line.`);
@@ -1019,6 +1143,8 @@ function flags(r){const f=facts(r),out=[],L=r.line;
   if(f.rate!=null&&f.rate<0.7)out.push(`Cleared this line in only ${pct(f.rate)} of games this season.`);
   if(r.an2&&r.an2.n&&r.an2.hits/r.an2.n<0.6)out.push(`${esc(r.an2.team)}'s games reached it only ${r.an2.hits} of ${r.an2.n} times.`);
   if(f.vs&&f.vs[1]>=2&&f.vs[0]/f.vs[1]<0.5)out.push(`Has cleared it in only ${f.vs[0]} of ${f.vs[1]} games against ${esc(r.opp)}.`);
+  const i=injOf(r);if(i)out.push(`On the injury report: ${esc(i.st.toLowerCase())}${i.why?' ('+esc(i.why)+')':''}.${i.note?' '+esc(i.note):''}`);
+  if(r.is_team)for(const t of teamNews(r))out.push(`New on ${esc(t.abbr)}'s injury report this week: ${esc(nameList(t.xs.map(x=>`${x.name} (${x.st.replace(/^Listed/,'listed').replace(/^(Out|Doubtful|Questionable|Inactive|Suspended|Injured reserve|Game-time decision|Day-to-day)$/,m=>m.toLowerCase())})`)))}. The record above may not reflect ${t.xs.length===1?'this':'these'}.`);
   return out}
 function chart(an,L,who){const v=(an&&an.vals||[]).slice().reverse();if(!v.length)return '';
   const lo=Math.min(0,L,...v),hi=Math.max(0,L,...v),span=(hi-lo)*1.12||1,y=x=>((x-lo)/span*100).toFixed(1);
@@ -1040,10 +1166,20 @@ function deepLeg(r){const f=facts(r),L=r.line,u=unit(r),fl=flags(r),g=r.kind==='
       ${f.avg!=null?`<dt>Last ${f.v.length} average</dt><dd>${n1x(+f.avg.toFixed(1))}, ${f.avg>=L?n1x(+(f.avg-L).toFixed(1))+' above':n1x(+(L-f.avg).toFixed(1))+' below'} the line</dd>`:''}
       ${f.low!=null&&r.streak>1?`<dt>Closest call</dt><dd>${n1x(f.low)} during the streak, ${f.low-L===0?'right on the line':n1x(+(f.low-L).toFixed(1))+' over'}</dd>`:''}
       ${f.vs&&f.vs[1]?`<dt>${vsLabel}</dt><dd>${f.vs[0]} of ${f.vs[1]} games</dd>`:''}
+      ${lineupFacts(r)}
       <dt>Kalshi's price</dt><dd>${cents(r.ask)}¢, so the market gives it about ${pct(r.ask)}</dd>
       <dt>History vs price</dt><dd>Season record says about ${pct(p)}${a2?' (both teams averaged)':''}, ${gap>0?`${gap} points above the price`:gap<0?`${-gap} points below the price`:'the same as the price'}</dd>
     </dl>
     ${fl.length?`<ul class="flags">${fl.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</li>`}
+function lineupFacts(r){const g=gameOf(r);if(!g)return '';const out=[],day=gday(g);
+  if(!r.is_team){const i=injOf(r);out.push(`<dt>Injury report</dt><dd>${i?`${esc(i.st)}${i.why?', '+esc(i.why):''}`:`Not listed${INJ_LEAGUES.has(r.league)?'':' (no report for this league)'}`}</dd>`);return out.join('')}
+  if(r.league==='NHL'){const gs=g.teams.filter(t=>t.goalie).map(t=>`${esc(t.goalie.name)} for ${esc(t.abbr)} (${t.goalie.ok?'confirmed':'expected'})`);
+    out.push(`<dt>Starting goalies</dt><dd>${gs.length?gs.join('; '):'Not announced yet'}</dd>`)}
+  if(sportOf(r.league)==='Soccer'){const ts=g.teams.filter(t=>t.xi);
+    out.push(`<dt>Lineups</dt><dd>${ts.length?ts.map(t=>`${esc(t.abbr)} ${esc(t.xi.f||'')}: ${esc(t.xi.xi.map(p=>p[0]).join(', '))}`).join('<br>'):'Not posted yet. ESPN usually has them about an hour before kickoff; check them before you bet.'}</dd>`)}
+  if(INJ_LEAGUES.has(r.league))for(const a of [r.team,r.opp]){const t=sideOf(g,a),xs=(t&&t.inj||[]).map(i=>injNow(i,day)).filter(i=>i.lvl!=='q');
+    out.push(`<dt>Missing for ${esc(a)}</dt><dd>${xs.length?esc(nameList(xs.map(x=>x.name),6)):'Nobody listed'}</dd>`)}
+  return out.join('')}
 function deepParlay(p){const legs=p.legs;
   const games={};legs.forEach(r=>{const k=[r.league,...[r.team,r.opp].sort()].join('|');(games[k]=games[k]||[]).push(r)});
   const same=Object.values(games).filter(g=>g.length>1);
@@ -1053,12 +1189,13 @@ function deepParlay(p){const legs=p.legs;
     <li>This mix uses ${kinds.join(', ')}.</li>
     <li class="num">Kalshi prices the parlay at ${(p.price*100).toFixed(1)}¢, a ${pct(p.price)} chance that every leg hits. Season records multiplied together give ${pct(p.prob)}. ${p.prob>p.price?'That gap is the case for the pick, but past games don’t decide future ones, and legs are treated as if they don’t affect each other.':'The price already reflects past results.'}</li>
     ${same.length?same.map(g=>`<li>${g.map(r=>esc(r.desc||nm(r))).join(' and ')} come from the same game, so their results can move together.</li>`).join(''):'<li>No two legs share a game, so one bad game can sink only one leg.</li>'}
-    <li>Not checked here: injuries, rest days, lineups, travel and weather. Look at the news before you lock it in.</li></ul></div>`}
+    <li>Injury report and lineups are ESPN’s as of ${esc(D.built)}. Players listed out, doubtful or questionable are left out of the ladder, and new injuries on either team are flagged under each leg. Not checked: rest days, travel and weather, or news since that update.</li></ul></div>`}
 // Per-sport ladder pool and pick.
 const SPORTS=['Basketball','Hockey','Football','Soccer'];
 const sportOf=l=>l==='NBA'?'Basketball':l==='NHL'?'Hockey':l==='NFL'?'Football':'Soccer';
 function phat(r){const f=a=>(a.hits+1)/(a.n+2),p=f(r.an||{hits:0,n:0});return r.an2?(p+f(r.an2))/2:p}
-function ladderPool(sp){return D.rows.filter(r=>(r.kind==='form'||r.kind==='game')&&sportOf(r.league)===sp&&r.ask>=0.3&&r.ask<=0.97&&r.an&&r.an.n>=8&&(!r.an2||r.an2.n>=8))}
+const INJ_LEAGUES=new Set(['NBA','NHL','NFL']);
+function ladderPool(sp){return D.rows.filter(r=>(r.kind==='form'||r.kind==='game')&&sportOf(r.league)===sp&&!injOf(r)&&r.ask>=0.3&&r.ask<=0.97&&r.an&&r.an.n>=8&&(!r.an2||r.an2.n>=8))}
 const entity=r=>r.kind==='game'||r.is_team?'g:'+r.league+'|'+[r.team,r.opp].sort().join('|'):'p:'+r.name;
 function ladderPick(sp){
   const T=2,hi=2.4,per={},c=[];
@@ -1123,7 +1260,7 @@ function drawLadder(){
   if(M.pending){const st=M.pending;
     html+=`<section class="lad"><h3>Rung ${rung} is locked in for ${esc(st.dayLabel||st.date)}</h3>
       <p class="num">${money(st.stake)} on ${st.legs.length} legs at ${(st.price*100).toFixed(1)}¢ pays about <b>${money(st.stake*st.pay)}</b> (${st.pay.toFixed(2)}×) if every leg hits.</p>
-      <ul class="legstat">${st.legs.map(l=>{const r=legResult(l);return `<li><span class="ls ${r||'wait'}">${{yes:'Hit',no:'Missed',void:'Voided'}[r]||'Waiting'}</span>${esc(l.desc||nm(l)+' '+l.line+'+ '+lab(l.label))}</li>`}).join('')}</ul>
+      <ul class="legstat">${st.legs.map(l=>{const r=legResult(l);return `<li><span class="ls ${r||'wait'}">${{yes:'Hit',no:'Missed',void:'Voided'}[r]||'Waiting'}</span>${esc(l.desc||nm(l)+' '+l.line+'+ '+lab(l.label))}${r?'':injTag(injOf(D.rows.find(x=>x.ticker===l.ticker)||{}))}</li>`}).join('')}</ul>
       <p class="lf">${RES?`Kalshi's results as of ${esc(RES_AT)}. `:''}This rung marks itself once Kalshi settles every leg (checked hourly)${st.legs.some(l=>legResult(l)==='void')?'. A voided leg needs you to decide, so mark it yourself':''}. You can also mark it now.</p>
       <div class="slip-acts"><button type="button" class="btn go" id="lwon">Every leg hit</button><button type="button" class="btn" id="llost">A leg missed</button>
       <button type="button" class="btn" id="lslip">Load into slip</button><button type="button" class="btn quiet" id="lundo">Undo lock-in</button></div>
@@ -1181,6 +1318,20 @@ function bar(t,lo,hi,line){
     <div class="track"></div><div class="span" style="left:${x(t.total.min)};width:calc(${x(t.total.max)} - ${x(t.total.min)})"></div>
     <div class="avg" style="left:${x(t.total.avg)}"></div>${line!=null?`<div class="ln" style="left:${x(line-0.5)}"></div>`:''}
     <span class="lo num" style="left:${x(t.total.min)}">${t.total.min}</span><span class="hi num" style="left:${x(t.total.max)}">${t.total.max}</span></div>`}
+function newsPanel(g){const soccer=sportOf(g.league)==='Soccer',inj=INJ_LEAGUES.has(g.league),day=gday(g),started=Date.parse(g.date)<Date.now();
+  const lists=g.teams.map(t=>(t.inj||[]).map(i=>injNow(i,day)));
+  const out=lists.flat().filter(i=>i.lvl!=='q').length,maybe=lists.flat().filter(i=>i.lvl==='q').length;
+  const xi=g.teams.filter(t=>t.xi).length,gl=g.teams.filter(t=>t.goalie).length;
+  const sum=[soccer?(xi?'lineups posted':started?'':'lineups not posted yet'):'',g.league==='NHL'?(gl?'starting goalies':'goalies not announced'):'',
+    inj?`${out} out${maybe?`, ${maybe} may play`:''}`:''].filter(Boolean).join(', ');
+  const side=(t,list)=>{const fr=list.filter(fresh),old=list.filter(i=>!fresh(i));
+    return `<div><h5>${esc(t.name)}</h5>
+    ${g.league==='NHL'?`<p>Goalie: ${t.goalie?`<b>${esc(t.goalie.name)}</b>, ${t.goalie.ok?'confirmed':'expected'}`:'not announced yet'}</p>`:''}
+    ${soccer?(t.xi?`<p class="xi"><b>${esc(t.xi.f||'Starting XI')}</b>: ${esc(t.xi.xi.map(p=>p[0]).join(', '))}</p>`:started?'<p>Kicked off before this page last checked lineups.</p>':'<p>Starting XI not posted yet. ESPN usually has it about an hour before kickoff.</p>'):''}
+    ${inj?(list.length?`<ul>${[...fr,...old].map(i=>`<li>${injTag(i)}<b>${esc(i.name)}</b><small>${esc([i.pos,i.why,i.ret&&i.lvl!=='q'?'due back '+md(i.ret):''].filter(Boolean).join(', '))}${fresh(i)?', new this week':''}</small>${fresh(i)&&i.note?`<span class="nt">${esc(i.note)}</span>`:''}</li>`).join('')}</ul>`:'<p>Nobody on the injury report.</p>'):''}
+    </div>`};
+  return `<details class="news"><summary>Lineups and injuries<small>${esc(sum)}</small></summary><div class="nw">${g.teams.map((t,k)=>side(t,lists[k])).join('')}</div>
+    <p class="lf">${soccer?'ESPN doesn’t publish injury reports for soccer, so check team news before kickoff. ':g.league==='NBA'?'NBA starters are announced about 30 minutes before tip-off, after most updates of this page. ':g.league==='NFL'?'NFL inactives come out about 90 minutes before kickoff. ':''}From ESPN, as of ${esc(D.built)}.</p></details>`}
 function drawGames(){
   const games=D.games.filter(g=>(S.league==='All'||g.league===S.league)&&matchQ(...g.teams.flatMap(t=>[t.name,t.abbr])));
   $('count').innerHTML=`<span>${games.length} game${games.length===1?'':'s'}</span><span>${games.filter(g=>g.line!=null).length} with a Kalshi total</span>`;
@@ -1196,7 +1347,7 @@ function drawGames(){
     ${g.teams.map(t=>`<div class="side"><div><div class="nm">${esc(t.name)}</div><div class="sa num">${t.scored?`scores ${n1(t.scored.avg)}, allows ${n1(t.allowed.avg)}`:'no recent games'}</div></div>
       ${bar(t,lo-pad,hi+pad,g.line)}
       <div class="over num">${g.line!=null&&t.n?`<b>${t.over}</b><span class="sa"> of ${t.n} over</span>`:`<span class="sa">${t.n?'last '+t.n:''}</span>`}</div></div>`).join('')}
-    <div class="legend"><span><i class="s"></i>lowest to highest total, last ${g.teams[0].n||10}</span><span><i class="a"></i>average</span>${g.line!=null?'<span><i class="l"></i>Kalshi line</span>':''}</div></section>`}).join('')
+    <div class="legend"><span><i class="s"></i>lowest to highest total, last ${g.teams[0].n||10}</span><span><i class="a"></i>average</span>${g.line!=null?'<span><i class="l"></i>Kalshi line</span>':''}</div>${newsPanel(g)}</section>`}).join('')
     :`<div class="empty">${S.q?`No games match “${esc(S.q)}”.`:'No games in this window.'}</div>`;
 }
 $('q').value=S.q; $('sort').value=S.sort;
@@ -1204,19 +1355,19 @@ addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked hourly), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent; injuries and lineups are not checked. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked hourly), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
 loadResults();setInterval(loadResults,15*60*1000);
 // First-visit tour: points at real parts of the page, one step at a time. Seen once per browser; the link replays it.
 const TOUR=[
   {t:'Welcome to 100% Streaks',b:'This page checks Kalshi player and team lines for upcoming games against real results, and lists the ones that have hit in every recent game. It rebuilds every hour.'},
-  {el:()=>document.querySelector('.row'),t:'Reading a row',b:'The big number is how many games in a row the line has hit, drawn again as tally marks. On the right is Kalshi\u2019s YES price and what it pays. Add puts it in your parlay slip at the bottom of the page; the arrow opens it on Kalshi.'},
-  {el:()=>$('kind'),t:'Five views',b:'Recent form counts this season. Head to head counts games against today\u2019s opponent. Games compares each team\u2019s scoring with Kalshi\u2019s total. Longshots builds parlays paying 10\u00d7 and up. Ladder is a daily 2\u00d7 challenge.'},
+  {el:()=>document.querySelector('.row'),t:'Reading a row',b:'The big number is how many games in a row the line has hit, drawn again as tally marks. On the right is Kalshi\u2019s YES price and what it pays. A red OUT or grey GTD tag next to a name is from the injury report. Add puts it in your parlay slip at the bottom of the page; the arrow opens it on Kalshi.'},
+  {el:()=>$('kind'),t:'Five views',b:'Recent form counts this season. Head to head counts games against today\u2019s opponent. Games compares each team\u2019s scoring with Kalshi\u2019s total and lists lineups and injuries. Longshots builds parlays paying 10\u00d7 and up. Ladder is a daily 2\u00d7 challenge.'},
   {el:()=>$('tabs'),t:'Narrow it down',b:'Pick a league, then a stat, or search for a player or team. You can sort by streak length, line or price.'},
   {el:()=>{const q=$('qp');return q&&!q.hidden&&q.innerHTML?q:null},t:'Ready-made parlays',b:'Suggested parlays near 1.5\u00d7, 2\u00d7, 3\u00d7 and 5\u00d7 are built from the streaks on screen. Tap Why to see the reasons, or Use this to load one into your slip.'},
   {el:()=>$('kind').children[4],t:'The ladder challenge',b:'One ladder per sport. Each day it picks a parlay paying about 2\u00d7 and explains every leg: its last 10 games, its record this season and how that compares with Kalshi\u2019s price. Win, and the payout rides on the next rung.'},
-  {t:'Before you bet',b:'Streaks are past results, not predictions. Prices are before fees, and the page doesn\u2019t check injuries or lineups. You can replay this tour from the link under the title.'}];
+  {t:'Before you bet',b:'Streaks are past results, not predictions. Prices are before fees. Injury tags and lineups come from ESPN as of the last update, so check the news right before you bet. You can replay this tour from the link under the title.'}];
 let TI=0,tourBack=null;
 function tourShow(i){
   const steps=TOUR.filter(st=>!st.el||st.el());TI=Math.max(0,Math.min(i,steps.length-1));const st=steps[TI],el=st.el&&st.el();
@@ -1293,6 +1444,19 @@ def sample_page():
         rows.append(dict(kind="game", league=league, tab="Spread", name=t[1], team=t[0], opp=o[0], logo="", label="win margin",
                          line=need, streak=streak(vals, need), ticker=f"KXSAMPLESPREAD-{i}", ask=rnd.choice([0.55, 0.62, 0.7, 0.78]),
                          is_team=True, day="2026-12-13", desc=f"{t[1]} to win by {need}+ {unit}", an=analysis(vals, need, vals[:2])))
+    hurt = [dict(lvl="o", st="Out", why="left ankle", ret="2026-12-20", date="2026-12-12", note="Sample: will miss at least a week."),
+             dict(lvl="q", st="Game-time decision", why="knee", ret="2026-12-13", date="2026-12-13", note="Sample: a game-time call."),
+             dict(lvl="d", st="Doubtful", why="illness", ret="", date="2026-12-11", note="")]
+    for r, i in zip([r for r in rows if r["league"] in ("NBA", "NFL") and r["kind"] == "form"][:3], hurt):
+        r["inj"] = i
+    for g in games:
+        for k, t in enumerate(g["teams"]):
+            if g["league"] == "NHL":
+                t["goalie"] = dict(name=f"Sample Goalie {k + 1}", ok=k == 0)
+            elif g["league"] == "EPL" and g["line"]:
+                t["xi"] = dict(f="4-3-3", xi=[[f"S. Player{n}", "M"] for n in range(11)])
+            elif g["league"] == "NBA":
+                t["inj"] = [dict(id=str(k), name=f"Sample Injured {k}", pos="G", **i) for i in hurt[k:]]
     rows.sort(key=lambda r: (-r["streak"], -r["line"]))
     return render(rows, games, datetime(2026, 12, 13), "Dec 13, 10:00 AM ET", sample=True)
 
