@@ -382,133 +382,303 @@ def player_rows(league, cfg, today, games):
     return rows
 
 
-def render(rows, games, today, built):
+def render(rows, games, today, built, sample=False):
     sub = {lg: list(NFL_TABS if lg == "NFL" else SOCCER_TABS if c.get("soccer") else (v[0] for v in c["series"].values()))
            for lg, c in LEAGUES.items()}
     data = json.dumps(dict(rows=rows, games=games, sub=sub, leagues=list(LEAGUES),
-                           today=today.strftime("%A · %b %-d").upper(), built=built))
+                           today=today.strftime("%A · %b %-d").upper(), built=built, sample=sample))
     return TEMPLATE.replace("__DATA__", data.replace("</", "<\\/"))
 
 
 TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>100% Streaks</title>
+<meta name="description" content="Kalshi player-prop and goal lines that a player or team has hit in every recent game.">
 <style>
-:root{--bg:#141414;--card:#1c1c1c;--line:#2a2a2a;--text:#f2f2f2;--mut:#8a8a8a;--green:#4ade80}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
-.wrap{max-width:860px;margin:0 auto;padding:24px 16px 48px}
-.date{color:var(--mut);letter-spacing:.12em;font-size:13px;font-weight:600}
-h1{font-size:clamp(40px,9vw,72px);line-height:1;margin:10px 0 6px;font-weight:800;letter-spacing:-.02em}
-.kick{font-size:13px;letter-spacing:.12em;font-weight:600;color:var(--mut)}
-.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 10px}
-.tabs button{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
-.tabs button[aria-pressed=true]{border-color:var(--green);color:var(--green)}
-.sub button{font-size:13px;padding:5px 12px}
-.card{background:var(--card);border-radius:20px;padding:6px 20px;margin-top:10px}
-.row{display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
-.row:last-child{border-bottom:0}
-.row img{width:40px;height:40px;object-fit:contain;flex:none}
-.who{font-weight:600;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.who .sep{color:var(--mut);font-weight:400}.who .prop{color:var(--green)}
-.meta{font-size:12px;color:var(--mut)}
-.dots{flex:1;border-bottom:2px dotted var(--line);min-width:10px;align-self:center}
-.n{font-weight:800;font-size:22px;white-space:nowrap}.n small{font-size:11px;letter-spacing:.12em;color:var(--mut);font-weight:600;margin-left:4px}
-.ask{font-size:13px;color:var(--mut);white-space:nowrap;width:58px;text-align:right}
-.dot{width:12px;height:12px;border-radius:50%;background:var(--green);flex:none}
-.empty{color:var(--mut);padding:24px 0;text-align:center}
-.qp{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px 20px;margin-top:10px}
-.qp ol{margin:10px 0;padding-left:20px}.qp li{margin:4px 0}.qp a{color:var(--green)}
-.qp select,.qp .btn{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font:inherit;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
+:root{--bg:#0d0f12;--card:#15181c;--card2:#1b1f24;--line:#262b31;--text:#eef0f3;--mut:#8b939e;--dim:#5f6670;
+  --green:#3ddc84;--green-d:rgba(61,220,132,.14);--amber:#f5b841;--amber-d:rgba(245,184,65,.13);--r:16px}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px;border-radius:8px}
+.num{font-variant-numeric:tabular-nums}
+.wrap{max-width:920px;margin:0 auto;padding:22px 16px 48px}
+.sample{background:#3a1d1d;color:#ffb4a8;border:1px solid #6b2d2d;border-radius:12px;padding:10px 14px;font-weight:600;font-size:13px;margin-bottom:16px}
+.top{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:6px 16px}
+.date{color:var(--mut);letter-spacing:.12em;font-size:12px;font-weight:700}
+h1{font-size:clamp(30px,6vw,48px);line-height:1;margin:6px 0 0;font-weight:800;letter-spacing:-.03em}
+h1 #pre{color:var(--green)}
+.kick{color:var(--mut);font-size:13px;margin-top:8px}
+.updated{color:var(--dim);font-size:12px;white-space:nowrap}
+
+/* Sticky filter bar */
+.bar{position:sticky;top:0;z-index:5;margin:18px -16px 0;padding:12px 16px 10px;background:rgba(13,15,18,.88);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:9px;font-weight:600;font-size:14px;color:var(--mut);cursor:pointer;white-space:nowrap}
+@media(max-width:640px){.seg{display:flex}.seg button{flex:1;padding:7px 6px}}
+.seg button[aria-pressed=true]{background:var(--card2);color:var(--text);box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 2px 8px rgba(0,0,0,.35)}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-top:10px;padding-bottom:2px}
+.chips::-webkit-scrollbar{display:none}
+.chips:empty{display:none}
+.chips button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;color:var(--text)}
+.chips button span{color:var(--dim);font-weight:500;margin-left:5px}
+.chips button[aria-pressed=true]{background:var(--green-d);border-color:var(--green);color:var(--green)}
+.chips button[aria-pressed=true] span{color:inherit;opacity:.75}
+.chips.sub button{padding:4px 11px;font-size:12.5px}
+.tools{display:flex;gap:8px;margin-top:10px}
+.tools input,.tools select{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:14px;min-width:0}
+.tools input{flex:1}
+.tools input::placeholder{color:var(--dim)}
+@media (prefers-reduced-motion:no-preference){button,.row{transition:background .15s,border-color .15s,color .15s,scale .1s}button:active{scale:.96}}
+
+/* Quick parlay */
+.qp{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-top:14px}
+.qp summary{list-style:none;cursor:pointer;padding:13px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.qp summary::-webkit-details-marker{display:none}
+.qp summary b{font-size:15px}.qp summary .pay{color:var(--amber);font-weight:700}
+.qp summary::after{content:"Show legs";margin-left:auto;color:var(--mut);font-size:13px}
+.qp[open] summary::after{content:"Hide"}
+.qp .body{padding:0 16px 14px}
+.qp ol{margin:0 0 12px;padding-left:20px}.qp li{margin:5px 0}.qp a{color:var(--green)}
+.qp select,.qp .btn{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;text-decoration:none;display:inline-block;color:var(--text)}
 .qp .btn.go{border-color:var(--green);color:var(--green)}
-.foot{color:var(--mut);font-size:12px;margin-top:16px}
-.game{padding:14px 0;border-bottom:1px solid var(--line)}.game:last-child{border-bottom:0}
-.gh{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}
-.gh b{font-size:17px}.gh .line{color:var(--green);font-size:14px;font-weight:600}
-.scroll{overflow-x:auto}
-.game table{border-collapse:collapse;width:100%;font-size:14px;min-width:480px}
-.game th{color:var(--mut);font-size:11px;letter-spacing:.08em;font-weight:600;text-align:right;padding:4px 6px}
-.game th:first-child,.game td:first-child{text-align:left}
-.game td{text-align:right;padding:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.game td small{color:var(--mut)}.game td img{width:22px;height:22px;object-fit:contain;vertical-align:middle;margin-right:6px}
-@media (max-width:560px){.dots,.ask{display:none}.who{font-size:15px}.n{font-size:18px}}
+.note{color:var(--mut);font-size:12px;margin-top:10px}
+
+.count{color:var(--mut);font-size:13px;margin:16px 2px 8px;display:flex;justify-content:space-between;gap:10px}
+.list{display:grid;gap:8px}
+
+/* Streak rows */
+.row{display:grid;grid-template-columns:42px minmax(0,1fr) auto auto auto;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.row:hover{border-color:#343a42}
+.logo{width:42px;height:42px;display:grid;place-items:center}
+.logo img{width:100%;height:100%;object-fit:contain}
+.abbr{width:38px;height:38px;border-radius:50%;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--mut)}
+.who{font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat{display:flex;align-items:center;gap:14px}
+.prop{background:var(--green-d);color:var(--green);border-radius:10px;padding:5px 10px;font-weight:700;white-space:nowrap;font-size:14px}
+.streak{text-align:right;min-width:74px}
+.streak b{font-size:22px;font-weight:800;line-height:1}
+.streak small{display:block;white-space:nowrap;font-size:10.5px;letter-spacing:.1em;color:var(--mut);font-weight:700;margin-top:2px}
+.ticks{display:flex;gap:2px;justify-content:flex-end;margin-top:5px}
+.ticks i{width:5px;height:9px;border-radius:2px;background:var(--green)}
+.ticks em{font-style:normal;font-size:10px;color:var(--green);line-height:9px;margin-left:2px}
+.price{text-align:right;min-width:72px}
+.price b{display:block;font-weight:700;color:var(--amber);font-size:15px;white-space:nowrap}
+.price small{color:var(--mut);font-size:11.5px;white-space:nowrap}
+.price.none b{color:var(--dim);font-weight:600;font-size:13px}
+.acts{display:flex;gap:6px}
+.acts a,.acts button{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--card2);border:1px solid var(--line);color:var(--mut);text-decoration:none;cursor:pointer;font-size:14px}
+.acts a:hover,.acts button:hover{color:var(--text);border-color:#3a4048}
+.acts svg{width:16px;height:16px}
+.acts button.ok{color:var(--green);border-color:var(--green)}
+.day{color:var(--mut);font-size:11.5px;letter-spacing:.1em;font-weight:700;margin:14px 2px 2px}
+
+.empty{color:var(--mut);padding:36px 16px;text-align:center;background:var(--card);border:1px dashed var(--line);border-radius:var(--r)}
+
+/* Games */
+.game{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+.gh{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
+.gh .teams{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-weight:700;font-size:16px;min-width:0}
+.gh .when{flex-basis:100%;font-weight:400;margin-top:2px}
+.gh .teams img,.gh .teams .abbr{width:24px;height:24px;font-size:9px}
+.gh .teams .vs{color:var(--dim);font-weight:500;font-size:13px}
+.chip{border-radius:999px;padding:4px 10px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.chip.k{background:var(--amber-d);color:var(--amber)}.chip.p{background:var(--card2);color:var(--mut);font-weight:600}
+.chip.none{background:var(--card2);color:var(--dim)}
+.side{display:grid;grid-template-columns:minmax(140px,200px) minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.side .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side .sa{font-size:12px;color:var(--mut)}
+.range{position:relative;height:26px}
+.range .track{position:absolute;left:0;right:0;top:12px;height:2px;background:var(--line);border-radius:2px}
+.range .span{position:absolute;top:9px;height:8px;border-radius:4px;background:rgba(61,220,132,.28)}
+.range .avg{position:absolute;top:5px;width:3px;height:16px;border-radius:2px;background:var(--green);margin-left:-1.5px}
+.range .ln{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed var(--amber)}
+.range .lo,.range .hi{position:absolute;top:15px;font-size:10px;color:var(--dim)}
+.range .lo{transform:translateX(-50%)}.range .hi{transform:translateX(-50%)}
+.over{text-align:right;font-size:13px;white-space:nowrap}.over b{font-size:15px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:11.5px;margin-top:10px}
+.legend i{display:inline-block;vertical-align:middle;margin-right:5px}
+.legend .a{width:3px;height:11px;background:var(--green);border-radius:2px}
+.legend .s{width:16px;height:6px;background:rgba(61,220,132,.28);border-radius:3px}
+.legend .l{width:0;height:11px;border-left:2px dashed var(--amber)}
+
+.foot{color:var(--mut);font-size:12.5px;margin-top:22px;border-top:1px solid var(--line);padding-top:14px}
+.foot summary{cursor:pointer;color:var(--text);font-weight:600}
+.foot p{margin:10px 0 0;max-width:72ch}
+
+@media (max-width:640px){
+  .row{grid-template-columns:38px minmax(0,1fr) auto;grid-template-areas:"logo main price" "logo stat acts";gap:8px 12px;padding:12px}
+  .logo{grid-area:logo;width:38px;height:38px;align-self:start}.main{grid-area:main}.price{grid-area:price}
+  .stat{grid-area:stat;gap:10px}.acts{grid-area:acts}
+  .streak{text-align:left;min-width:0;display:flex;align-items:center;gap:6px}
+  .streak b{font-size:17px}.streak small{margin:0}.streak .ticks{display:none}
+  .who{font-size:15px}
+  .side{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm over" "rg rg"}
+  .side>div:first-child{grid-area:nm}.side .range{grid-area:rg}.side .over{grid-area:over}
+}
 </style></head><body><div class="wrap">
-<div class="date" id="date"></div>
-<h1><span id="pre">100%</span><br><span id="title">Streaks</span></h1>
-<div class="kick" id="kick"></div>
-<div class="tabs" id="kind" role="group" aria-label="Streak type"></div>
-<div class="tabs" id="tabs" role="group" aria-label="League"></div>
-<div class="tabs sub" id="sub" role="group" aria-label="Stat"></div>
-<div class="qp" id="qp"></div>
-<div class="card" id="list"></div>
-<div class="foot" id="foot"></div>
+<div class="sample" id="sample" hidden>SAMPLE DATA for layout testing. These players, teams and prices are made up.</div>
+<header class="top">
+  <div><div class="date" id="date"></div><h1><span id="pre">100%</span> <span id="title">Streaks</span></h1><div class="kick" id="kick"></div></div>
+  <div class="updated" id="updated"></div>
+</header>
+<div class="bar">
+  <div class="seg" id="kind" role="group" aria-label="View"></div>
+  <div class="chips" id="tabs" role="group" aria-label="League"></div>
+  <div class="chips sub" id="sub" role="group" aria-label="Stat"></div>
+  <div class="tools" id="tools">
+    <input type="search" id="q" placeholder="Search player or team" aria-label="Search player or team" autocomplete="off">
+    <select id="sort" aria-label="Sort by">
+      <option value="streak">Longest streak</option><option value="line">Highest line</option>
+      <option value="cheap">Lowest YES price</option><option value="dear">Highest YES price</option>
+    </select>
+  </div>
+</div>
+<details class="qp" id="qp"></details>
+<div class="count" id="count"></div>
+<div class="list" id="list"></div>
+<details class="foot"><summary>How this page works</summary><p id="foot"></p></details>
 </div>
 <script>
 const D=__DATA__;
+const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let kind='form',league='All',tab='',qpN=4;
 const TOKEN=new URLSearchParams(location.search).get('token');
-const KINDS={form:'Recent form',h2h:'H2H vs opponent',games:'Games'};
-document.getElementById('date').textContent=D.today;
+const KINDS={form:'Recent form',h2h:'Head to head',games:'Games'};
+const S=Object.assign({kind:'form',league:'All',tab:'',q:'',sort:'streak',qpN:4},
+  Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
+S.qpN=+S.qpN||4;
+const ICON_LINK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>';
+const ICON_COPY='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
+$('date').textContent=D.today; $('updated').textContent='Updated '+D.built; $('sample').hidden=!D.sample;
+function save(){const h=new URLSearchParams();for(const k of ['kind','league','tab','q','sort'])if(S[k]&&!(k==='kind'&&S[k]==='form')&&!(k==='league'&&S[k]==='All')&&!(k==='sort'&&S[k]==='streak'))h.set(k,S[k]);
+  history.replaceState(null,'',h.toString()?'#'+h:location.pathname+location.search)}
 function nm(r){return r.is_team?r.name:short(r.name)}
 function short(n){const p=n.split(' ');return p.length>1?p[0][0]+'. '+p.slice(1).join(' '):n}
-function btns(el,items,cur,fn){el.innerHTML=items.map(t=>`<button aria-pressed="${t===cur}">${esc(t||'All')}</button>`).join('');
+function logo(src,alt){return src?`<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'abbr',textContent:this.alt}))">`:`<span class="abbr">${esc(alt)}</span>`}
+function btns(el,items,cur,fn,count){el.innerHTML=items.map(t=>`<button type="button" aria-pressed="${t===cur}">${esc(t||'All')}${count?`<span>${count(t)}</span>`:''}</button>`).join('');
   [...el.children].forEach((b,i)=>b.onclick=()=>fn(items[i]))}
 // shortcut: the middle URL segment is Kalshi's cosmetic slug (not in the API); if links 404, open the event from Kalshi search
 function kalshiUrl(t){const p=t.toLowerCase().split('-');return `https://kalshi.com/markets/${p[0]}/${p[0]}/${p[0]}-${p[1]}`}
+const cents=a=>Math.round(a*100);
+function copy(text,btn){navigator.clipboard&&navigator.clipboard.writeText(text);if(btn){btn.classList.add('ok');btn.setAttribute('aria-label','Copied '+text);btn.innerHTML='✓';setTimeout(()=>{btn.classList.remove('ok');btn.innerHTML=ICON_COPY;btn.setAttribute('aria-label','Copy ticker '+text)},1400)}}
 function quick(rows){
   const seen=new Set(),legs=[];
-  for(const r of rows){if(legs.length>=qpN)break;if(!r.ask||seen.has(r.name))continue;seen.add(r.name);legs.push(r)}
-  const el=document.getElementById('qp');
-  const pick=`<select id="qpn" aria-label="Number of legs">${[2,3,4,5,6].map(n=>`<option${n===qpN?' selected':''}>${n}</option>`).join('')}</select>`;
-  if(legs.length<2){el.innerHTML=`<b>Quick parlay</b> · top ${pick} legs · not enough legs with a YES price in this view.`}
-  else{
-    const price=legs.reduce((p,r)=>p*r.ask,1),tickers=legs.map(r=>r.ticker).join(',');
-    el.innerHTML=`<b>Quick parlay</b> · top ${pick} legs · about ${(price*100).toFixed(1)}¢ · pays ${(1/price).toFixed(2)}×
-    <ol>${legs.map(r=>`<li>${esc(nm(r))} ${r.line}+ ${esc(r.label)} · YES ${Math.round(r.ask*100)}¢ · <a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener">Kalshi ↗</a></li>`).join('')}</ol>
-    ${TOKEN?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers}" target="_blank">Open as parlay in Kalshi Helper</a> `:''}<button class="btn" id="qpcopy">Copy tickers</button>
-    <div class="meta" style="margin-top:8px">Price multiplies the legs' YES prices as if independent. The real combo price is Kalshi's quote, and Kalshi only combines legs from supported collections.</div>`;
-    document.getElementById('qpcopy').onclick=e=>{navigator.clipboard&&navigator.clipboard.writeText(tickers.split(',').join(' '));e.target.textContent='Copied'};
-  }
-  document.getElementById('qpn').onchange=e=>{qpN=+e.target.value;draw()};
+  for(const r of [...rows].sort((a,b)=>b.streak-a.streak||b.line-a.line)){if(legs.length>=S.qpN)break;if(!r.ask||seen.has(r.name))continue;seen.add(r.name);legs.push(r)}
+  const el=$('qp'),open=el.open;
+  const pick=`<select id="qpn" aria-label="Number of legs">${[2,3,4,5,6].map(n=>`<option${n===S.qpN?' selected':''}>${n}</option>`).join('')}</select>`;
+  if(legs.length<2){el.innerHTML=`<summary><b>Quick parlay</b> <span class="note" style="margin:0">Not enough legs with a YES price in this view.</span></summary>`;return}
+  const price=legs.reduce((p,r)=>p*r.ask,1),tickers=legs.map(r=>r.ticker).join(',');
+  el.innerHTML=`<summary><b>Quick parlay</b><span>${legs.length} longest streaks</span><span class="num">about ${(price*100).toFixed(1)}¢</span><span class="pay num">pays ${(1/price).toFixed(2)}×</span></summary>
+  <div class="body"><div style="margin-bottom:10px">Legs: ${pick}</div>
+  <ol>${legs.map(r=>`<li>${esc(nm(r))} ${r.line}+ ${esc(r.label)} · <span class="num">YES ${cents(r.ask)}¢</span> · <a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener">Kalshi ↗</a></li>`).join('')}</ol>
+  ${TOKEN?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers}" target="_blank">Open as parlay in Kalshi Helper</a> `:''}<button type="button" class="btn" id="qpcopy">Copy tickers</button>
+  <div class="note">Price multiplies the legs' YES prices as if independent. The real combo price is Kalshi's quote, and Kalshi only combines legs from supported collections.</div></div>`;
+  el.open=open;
+  $('qpcopy').onclick=e=>{copy(tickers.split(',').join(' '));e.target.textContent='Copied'};
+  $('qpn').onchange=e=>{S.qpN=+e.target.value;draw()};
 }
+const SORTS={streak:(a,b)=>b.streak-a.streak||b.line-a.line,line:(a,b)=>b.line-a.line||b.streak-a.streak,
+  cheap:(a,b)=>(a.ask||9)-(b.ask||9)||b.streak-a.streak,dear:(a,b)=>(b.ask||0)-(a.ask||0)||b.streak-a.streak};
+function matchQ(...xs){const q=S.q.trim().toLowerCase();return !q||xs.some(x=>String(x||'').toLowerCase().includes(q))}
+function ticks(n){return `<div class="ticks" aria-hidden="true">${'<i></i>'.repeat(Math.min(n,10))}${n>10?'<em>+</em>':''}</div>`}
+function row(r){
+  return `<article class="row">
+    <div class="logo">${logo(r.logo,r.team)}</div>
+    <div class="main" style="min-width:0"><div class="who">${esc(nm(r))}</div>
+      <div class="meta">${esc(r.league)} · ${esc(r.team)} vs ${esc(r.opp)}${r.league==='NFL'?' · '+esc(r.day):''}</div></div>
+    <div class="stat"><span class="prop">${r.line}+ ${esc(r.label)}</span>
+      <div class="streak" title="${r.streak} games in a row at or above ${r.line}"><b class="num">${r.streak}</b><small>${S.kind==='h2h'?'H2H GAMES':'IN A ROW'}</small>${ticks(r.streak)}</div></div>
+    <div class="price ${r.ask?'':'none'}">${r.ask?`<b class="num">YES ${cents(r.ask)}¢</b><small class="num">pays ${(1/r.ask).toFixed(2)}×</small>`:'<b>No ask</b>'}</div>
+    <div class="acts"><a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" aria-label="Open ${esc(r.ticker)} on Kalshi" title="Open on Kalshi">${ICON_LINK}</a><button type="button" data-t="${esc(r.ticker)}" aria-label="Copy ticker ${esc(r.ticker)}" title="Copy ticker">${ICON_COPY}</button></div>
+  </article>`}
 function draw(){
-  btns(document.getElementById('kind'),Object.values(KINDS),KINDS[kind],v=>{kind=Object.keys(KINDS).find(k=>KINDS[k]===v);draw()});
-  document.getElementById('kick').textContent={h2h:'↑ KALSHI LINES + HEAD-TO-HEAD (LAST 3 SEASONS)',form:'↑ KALSHI LINES + RECENT FORM',games:'↑ LAST 10 GAMES + KALSHI GAME TOTALS'}[kind];
-  btns(document.getElementById('tabs'),['All',...D.leagues],league,v=>{league=v;tab='';draw()});
-  btns(document.getElementById('sub'),league==='All'||kind==='games'?[]:['',...D.sub[league]],tab,v=>{tab=v;draw()});
-  document.getElementById('pre').textContent=kind==='games'?'Today\u2019s':'100%';
-  document.getElementById('title').textContent=(league==='All'?'':league+' ')+{h2h:'H2H Streaks',form:'Streaks',games:'Games'}[kind];
-  document.getElementById('qp').hidden=kind==='games';
-  if(kind==='games')return drawGames();
-  const rows=D.rows.filter(r=>r.kind===kind&&(league==='All'||r.league===league)&&(!tab||r.tab===tab));
+  save();
+  btns($('kind'),Object.keys(KINDS).map(k=>KINDS[k]),KINDS[S.kind],v=>{S.kind=Object.keys(KINDS).find(k=>KINDS[k]===v);draw()});
+  const games=S.kind==='games';
+  $('kick').textContent={h2h:'Kalshi lines hit in every recent game against today’s opponent (last 3 seasons)',form:'Kalshi lines hit in every one of this season’s most recent games',games:'Each team’s last 10 games next to Kalshi’s game total'}[S.kind];
+  const pool=games?D.games:D.rows.filter(r=>r.kind===S.kind);
+  btns($('tabs'),['All',...D.leagues.filter(l=>pool.some(r=>r.league===l))],S.league,v=>{S.league=v;S.tab='';draw()},
+    l=>pool.filter(r=>l==='All'||r.league===l).length);
+  if(S.league!=='All'&&!pool.some(r=>r.league===S.league))S.league='All';
+  const subs=S.league==='All'||games?[]:['',...D.sub[S.league]].filter(t=>!t||pool.some(r=>r.league===S.league&&r.tab===t));
+  btns($('sub'),subs,S.tab,v=>{S.tab=v;draw()});
+  $('pre').textContent=games?'Today’s':'100%';
+  $('title').textContent=(S.league==='All'?'':S.league+' ')+{h2h:'H2H Streaks',form:'Streaks',games:'Games'}[S.kind];
+  $('sort').hidden=games; $('qp').hidden=games;
+  $('q').placeholder=games?'Search team':'Search player or team';
+  if(games)return drawGames();
+  const rows=pool.filter(r=>(S.league==='All'||r.league===S.league)&&(!S.tab||r.tab===S.tab)&&matchQ(r.name,r.team,r.opp)).sort(SORTS[S.sort]);
   quick(rows);
-  const list=document.getElementById('list');
-  list.innerHTML=rows.length?rows.map(r=>`<div class="row" title="Click to copy ${esc(r.ticker)}" data-t="${esc(r.ticker)}">
-    <img src="${esc(r.logo)}" alt="${esc(r.team)}" loading="lazy">
-    <div style="min-width:0"><div class="who">${esc(nm(r))} <span class="sep">:</span> <span class="prop">${r.line}+ ${esc(r.label)}</span></div>
-    <div class="meta">${esc(r.league)} · ${esc(r.team)} vs ${esc(r.opp)}${r.league==='NFL'?' · '+esc(r.day):''}</div></div>
-    <div class="dots"></div><div class="n">${r.streak}/${r.streak}<small>GAMES</small></div>
-    <div class="ask">${r.ask?'YES '+Math.round(r.ask*100)+'¢':'no ask'}</div><span class="dot" aria-hidden="true"></span></div>`).join('')
-    :`<div class="empty">${league!=='All'&&D.sub[league].includes('Team Goals')&&kind==='form'?'No soccer streaks yet. Kalshi lists team-goal and match-goal lines a few days before kickoff.':'No 100% streaks on Kalshi lines for this slate.'}</div>`;
-  list.querySelectorAll('.row').forEach(el=>el.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(el.dataset.t);el.querySelector('.meta').textContent='Copied '+el.dataset.t});
+  $('count').innerHTML=`<span>${rows.length} streak${rows.length===1?'':'s'}</span><span>${rows.filter(r=>r.ask).length} with a YES price</span>`;
+  $('list').innerHTML=rows.length?rows.map(row).join(''):`<div class="empty">${S.q?`No streaks match “${esc(S.q)}”.`:S.league!=='All'&&D.sub[S.league].includes('Team Goals')&&S.kind==='form'?'No soccer streaks yet. Kalshi lists team-goal and match-goal lines a few days before kickoff.':'No 100% streaks on Kalshi lines for this slate.'}</div>`;
+  $('list').querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>copy(b.dataset.t,b));
 }
-const n=v=>Number.isInteger(v)?v:v.toFixed(1);
-const rng=x=>x?`${n(x.avg)} <small>(${x.min}–${x.max})</small>`:'–';
+const n1=v=>Number.isInteger(v)?v:v.toFixed(1);
+function bar(t,lo,hi,line){
+  const x=v=>((v-lo)/(hi-lo||1)*100).toFixed(2)+'%';
+  if(!t.total)return '<div class="range"><div class="track"></div></div>';
+  return `<div class="range" role="img" aria-label="Game totals last ${t.n}: low ${t.total.min}, average ${n1(t.total.avg)}, high ${t.total.max}${line!=null?`, Kalshi line ${line-0.5}`:''}">
+    <div class="track"></div><div class="span" style="left:${x(t.total.min)};width:calc(${x(t.total.max)} - ${x(t.total.min)})"></div>
+    <div class="avg" style="left:${x(t.total.avg)}"></div>${line!=null?`<div class="ln" style="left:${x(line-0.5)}"></div>`:''}
+    <span class="lo num" style="left:${x(t.total.min)}">${t.total.min}</span><span class="hi num" style="left:${x(t.total.max)}">${t.total.max}</span></div>`}
 function drawGames(){
-  const games=D.games.filter(g=>league==='All'||g.league===league);
-  const list=document.getElementById('list');
-  list.innerHTML=games.length?games.map(g=>`<div class="game">
-    <div class="gh"><div><b>${g.teams.map(t=>esc(t.abbr)).join(' vs ')}</b> <span class="meta">${esc(g.league)} · ${new Date(g.date).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span></div>
-    <div class="line">${g.line!=null?`Kalshi total: over ${g.line-0.5} · YES ${Math.round(g.ask*100)}¢`:'No open Kalshi total'}${g.proj!=null?` · projected ${n(g.proj)}`:''}</div></div>
-    <div class="scroll"><table><thead><tr><th>LAST ${g.teams[0].n||''} GAMES</th><th>SCORED</th><th>ALLOWED</th><th>GAME TOTAL</th>${g.line!=null?`<th>OVER ${g.line-0.5}</th>`:''}</tr></thead><tbody>
-    ${g.teams.map(t=>`<tr><td><img src="${esc(t.logo)}" alt="" loading="lazy">${esc(t.name)}</td><td>${rng(t.scored)}</td><td>${rng(t.allowed)}</td><td>${rng(t.total)}</td>${g.line!=null?`<td>${t.over}/${t.n}</td>`:''}</tr>`).join('')}
-    </tbody></table></div></div>`).join('')
-    :'<div class="empty">No games in this window.</div>';
+  const games=D.games.filter(g=>(S.league==='All'||g.league===S.league)&&matchQ(...g.teams.flatMap(t=>[t.name,t.abbr])));
+  $('count').innerHTML=`<span>${games.length} game${games.length===1?'':'s'}</span><span>${games.filter(g=>g.line!=null).length} with a Kalshi total</span>`;
+  $('list').innerHTML=games.length?games.map(g=>{
+    const vals=g.teams.flatMap(t=>t.total?[t.total.min,t.total.max]:[]).concat(g.line!=null?[g.line-0.5]:[]);
+    const lo=Math.min(...vals),hi=Math.max(...vals),pad=(hi-lo)*0.08||1;
+    return `<div class="game">
+    <div class="gh"><div class="teams">${logo(g.teams[0].logo,g.teams[0].abbr)}${esc(g.teams[0].abbr)}<span class="vs">vs</span>${logo(g.teams[1].logo,g.teams[1].abbr)}${esc(g.teams[1].abbr)}
+      <span class="meta when">${esc(g.league)} · ${new Date(g.date).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${g.line!=null?`<span class="chip k num">Kalshi over ${g.line-0.5} · YES ${cents(g.ask)}¢</span>`:'<span class="chip none">No Kalshi total yet</span>'}${g.proj!=null?`<span class="chip p num">Projected ${n1(g.proj)}</span>`:''}</div></div>
+    ${g.teams.map(t=>`<div class="side"><div><div class="nm">${esc(t.name)}</div><div class="sa num">${t.scored?`scores ${n1(t.scored.avg)} · allows ${n1(t.allowed.avg)}`:'no recent games'}</div></div>
+      ${bar(t,lo-pad,hi+pad,g.line)}
+      <div class="over num">${g.line!=null&&t.n?`<b>${t.over}/${t.n}</b> <span class="sa">over</span>`:`<span class="sa">${t.n?'last '+t.n:''}</span>`}</div></div>`).join('')}
+    <div class="legend"><span><i class="s"></i>low–high game total, last ${g.teams[0].n||10}</span><span><i class="a"></i>average</span>${g.line!=null?'<span><i class="l"></i>Kalshi line</span>':''}</div></div>`}).join('')
+    :`<div class="empty">${S.q?`No games match “${esc(S.q)}”.`:'No games in this window.'}</div>`;
 }
-document.getElementById('foot').textContent=`Updated ${D.built}. Recent form = this season's most recent games in a row at or above the Kalshi line. H2H = most recent games in a row vs today's opponent over the last 3 seasons, playoffs included. Highest qualifying line shown. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Games shows average (min–max) over each team's last 10 games; projected total blends each side's scoring with the other's allowed. Click a row to copy its Kalshi ticker. Not a prediction.`;
+$('q').value=S.q; $('sort').value=S.sort;
+addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab:'',q:'',sort:'streak'},Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
+  $('q').value=S.q;$('sort').value=S.sort;draw()});
+$('q').oninput=e=>{S.q=e.target.value;draw()};
+$('sort').onchange=e=>{S.sort=e.target.value;draw()};
+$('foot').textContent=`Updated ${D.built}. Recent form = this season's most recent games in a row at or above the Kalshi line. H2H = most recent games in a row vs today's opponent over the last 3 seasons, playoffs included. Highest qualifying line shown. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total, with the average marked; projected total blends each side's scoring with the other's allowed. "Pays" is 1 ÷ the YES price, before fees. Not a prediction.`;
 draw();
 </script></body></html>
 """
+
+
+def sample_page():
+    """Made-up rows for checking the layout offline (python3 streaks.py --sample). The page says it's sample data."""
+    import random
+    rnd = random.Random(7)
+    teams = [("AAA", "Alpha City"), ("BBB", "Bravo Bay"), ("CCC", "Charlie Hills"), ("DDD", "Delta Park")]
+    rows = []
+    for i, (league, labels) in enumerate([("NBA", ["Points", "Rebounds", "Assists", "3PTM"]), ("NHL", ["Goals", "Points"]),
+                                          ("NFL", ["Rec Yds", "Receptions"])] * 3):
+        for label in labels:
+            t, o = rnd.sample(teams, 2)
+            rows.append(dict(kind=rnd.choice(["form", "form", "h2h"]), league=league, tab=label if league != "NFL" else "WR",
+                             name=f"Sample Player {chr(65 + len(rows) % 26)}{len(rows)}", team=t[0], opp=o[0], logo="",
+                             label=label, line=rnd.choice([1, 2, 5, 10, 15, 20, 25]), streak=rnd.randint(4, 14),
+                             ticker=f"KXSAMPLE-26DEC13{t[0]}{o[0]}-{len(rows)}", ask=rnd.choice([0, 0.42, 0.58, 0.71, 0.86, 0.93]),
+                             day="2026-12-13"))
+    games = []
+    for league, base in (("NBA", 220), ("NHL", 6), ("EPL", 3)):
+        for k in range(2):
+            t, o = rnd.sample(teams, 2)
+            def side(tm):
+                tot = [base + rnd.randint(-base // 8 - 2, base // 8 + 2) for _ in range(10)]
+                sc = [x // 2 for x in tot]
+                return dict(abbr=tm[0], name=tm[1], logo="", n=10, scored=spread(sc), allowed=spread([a - b for a, b in zip(tot, sc)]),
+                            total=spread(tot), over=sum(x >= base for x in tot))
+            games.append(dict(league=league, date=f"2026-12-14T0{k}:00:00Z", teams=[side(t), side(o)], proj=float(base),
+                              line=base if k == 0 else None, ask=0.52 if k == 0 else None, ticker=f"KXSAMPLE-{league}{k}"))
+    rows.sort(key=lambda r: (-r["streak"], -r["line"]))
+    return render(rows, games, datetime(2026, 12, 13), "Dec 13, 10:00 AM ET", sample=True)
 
 
 def selftest():
@@ -581,6 +751,9 @@ def write(out=OUT):
 def main():
     if "--selftest" in sys.argv:
         return selftest()
+    if "--sample" in sys.argv:  # layout check with made-up data; never used by the scheduled build
+        out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT.with_name("sample.html")
+        return out.write_text(sample_page()) and print(f"wrote {out} (sample data)")
     out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT
     if "--if-due" in sys.argv and not due(out):
         return
