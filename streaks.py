@@ -432,15 +432,39 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .tools input{flex:1}.tools input::placeholder{color:var(--faint)}
 
 /* Quick parlay */
-.qp{margin-top:16px;background:#fff;border-radius:6px}
-.qp summary{list-style:none;cursor:pointer;padding:12px 14px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
-.qp summary::-webkit-details-marker{display:none}
-.qp summary .t{font-weight:700}.qp summary .pay{font-weight:700}
-.qp summary .more{margin-left:auto;color:var(--mut);font-size:13.5px;text-decoration:underline;text-underline-offset:3px}
-.qp .body{padding:0 14px 14px;border-top:1px solid var(--rule)}
-.qp ol{margin:12px 0;padding-left:22px}.qp li{margin:6px 0}.qp a{color:var(--ink)}
-.qp select,.qp .btn{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:5px 10px;font-size:13.5px;cursor:pointer;text-decoration:none;display:inline-block}
-.qp .btn.go{background:var(--ink);color:#fff;border-color:var(--ink)}
+.qp{margin-top:14px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:14px;color:var(--mut)}
+.qp select{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:3px 6px;font-size:14px;color:var(--ink)}
+.btn{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:6px 11px;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;color:var(--ink)}
+.btn:hover{border-color:var(--ink)}
+.btn.go{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.quiet{border-color:transparent;background:none;color:var(--mut);font-weight:500;text-decoration:underline;text-underline-offset:3px}
+
+/* Parlay slip */
+body.has-slip .wrap{padding-bottom:110px}
+.slip{position:fixed;z-index:10;left:50%;bottom:0;transform:translateX(-50%);width:min(864px,100%);background:#fff;border-radius:8px 8px 0 0;box-shadow:0 -6px 28px rgba(26,43,60,.22)}
+.slip-bar{all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 14px;padding:13px 16px;background:var(--ink);color:#fff;border-radius:8px 8px 0 0}
+.slip-bar:focus-visible{outline:2px solid var(--red);outline-offset:-4px}
+.slip-bar .t{font:800 22px/1 var(--disp)}
+.slip-bar .p{font-weight:700}
+.slip-bar .more{margin-left:auto;font-size:13.5px;text-decoration:underline;text-underline-offset:3px;color:#c9d3dc}
+.slip-body{max-height:min(62vh,560px);overflow-y:auto;padding:4px 16px 16px}
+.legs{list-style:none;margin:0;padding:0}
+.leg{display:grid;grid-template-columns:minmax(0,1fr) auto 34px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid #eceff1}
+.leg .who{font-size:15px}.leg .sub{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.leg .c{font-weight:700;text-align:right;white-space:nowrap}
+.leg button{width:34px;height:34px;border:0;background:none;border-radius:4px;cursor:pointer;color:var(--mut);font-size:20px;line-height:1}
+.leg button:hover{background:#e9edf0;color:var(--red)}
+.sum{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:14px 0 4px;font-size:14.5px}
+.sum b{text-align:right}.sum .big{font:800 28px/1 var(--disp)}
+.stake{display:inline-flex;align-items:center;gap:4px}
+.stake input{width:76px;background:#fff;border:1px solid var(--rule);border-radius:4px;padding:5px 8px;font-size:14px}
+.warn{background:#fdf0f1;border-left:3px solid var(--red);padding:8px 10px;font-size:13px;margin-top:12px}
+.slip-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.row.on{box-shadow:inset 4px 0 0 var(--ink)}
+.acts .add{width:auto;padding:0 10px;gap:5px;display:inline-flex;align-items:center;border:1px solid var(--rule);color:var(--ink);font-weight:600;font-size:13.5px;margin-right:4px}
+.acts .add:hover{border-color:var(--ink);background:none}
+.acts .add[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.acts .add:disabled{opacity:.35;cursor:not-allowed}
 .note{color:var(--mut);font-size:12.5px;margin-top:10px;max-width:70ch}
 
 .count{color:var(--mut);font-size:13px;margin:18px 0 8px;display:flex;justify-content:space-between;gap:10px}
@@ -510,6 +534,8 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
   .n{grid-area:n;align-self:start;padding-top:2px}.n b{font-size:36px}
   .main{grid-area:main;min-width:0}.price{grid-area:price;align-self:start}.marks{grid-area:marks}.acts{grid-area:acts;margin-right:-6px}
   .who{font-size:15px}
+  .acts .cp{display:none}
+  .slip-bar .t{font-size:19px}
   .prop{white-space:normal}.prop span{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .side{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm over" "rg rg"}
   .side>div:first-child{grid-area:nm;min-width:0}.side .range{grid-area:rg}.side .over{grid-area:over}
@@ -534,11 +560,12 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
     </select>
   </div>
 </div>
-<details class="qp" id="qp"></details>
+<div class="qp" id="qp"></div>
 <div class="count" id="count"></div>
 <div class="list" id="list"></div>
 <details class="foot"><summary>How this page works</summary><p id="foot"></p></details>
 </div>
+<aside class="slip" id="slip" aria-label="Parlay slip" hidden></aside>
 <script>
 const D=__DATA__;
 const $=id=>document.getElementById(id);
@@ -573,34 +600,80 @@ function tally(n){
     if(k===4)x+=3*W+G+2;}
   const w=cap%5===0?x-G:x+((cap%5)-1)*W+2;
   return `<svg width="${w}" height="20" viewBox="0 0 ${w} 20" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>${n>15?`<em class="num">+${n-15}</em>`:''}`}
+// Parlay slip: picks are saved in this browser as kind|ticker and re-read from today's rows on load.
+const MAX_LEGS=10,KEY='streaks-slip';
+const rowKey=r=>r.kind+'|'+r.ticker;
+const BYKEY=new Map(D.rows.map(r=>[rowKey(r),r]));
+let SLIP=[],DROPPED=0,slipOpen=false,STAKE=10;
+try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');STAKE=+saved.stake||10;
+  for(const k of saved.legs||[]){const r=BYKEY.get(k);if(r&&r.ask)SLIP.push(r);else DROPPED++}}catch(e){}
+function store(){try{localStorage.setItem(KEY,JSON.stringify({legs:SLIP.map(rowKey),stake:STAKE}))}catch(e){}}
+const inSlip=r=>SLIP.some(l=>rowKey(l)===rowKey(r));
+function toggleLeg(r){
+  if(inSlip(r))SLIP=SLIP.filter(l=>rowKey(l)!==rowKey(r));
+  else if(r.ask&&SLIP.length<MAX_LEGS){SLIP.push(r);if(SLIP.length===1)slipOpen=false}
+  DROPPED=0;store();syncRows();drawSlip()}
+function syncRows(){
+  document.querySelectorAll('.row[data-k]').forEach(el=>{const r=BYKEY.get(el.dataset.k),on=inSlip(r);el.classList.toggle('on',on);
+    const b=el.querySelector('.add');if(!b)return;b.setAttribute('aria-pressed',on);b.textContent=on?'Added':'Add';
+    b.disabled=!r.ask||(!on&&SLIP.length>=MAX_LEGS);
+    b.title=!r.ask?'No YES price to add':(!on&&SLIP.length>=MAX_LEGS)?'The slip holds '+MAX_LEGS+' legs':on?'Remove from parlay':'Add to parlay'})}
+const money=v=>'$'+(v>=1000?Math.round(v).toLocaleString():v.toFixed(2));
+function drawSlip(){
+  const el=$('slip');
+  document.body.classList.toggle('has-slip',SLIP.length>0||DROPPED>0);
+  if(!SLIP.length&&!DROPPED){el.hidden=true;return}
+  el.hidden=false;
+  if(!SLIP.length){el.innerHTML=`<div class="slip-body" style="padding-top:14px">${DROPPED} saved leg${DROPPED===1?' is':'s are'} no longer on today's page, so the slip is empty. <button type="button" class="btn quiet" id="sx">Dismiss</button></div>`;
+    $('sx').onclick=()=>{DROPPED=0;store();drawSlip()};return}
+  const price=SLIP.reduce((p,r)=>p*r.ask,1),n=SLIP.length;
+  const names={};SLIP.forEach(r=>names[r.name]=(names[r.name]||0)+1);
+  const twice=Object.keys(names).filter(k=>names[k]>1);
+  const tickers=SLIP.map(r=>r.ticker);
+  el.innerHTML=`<button type="button" class="slip-bar" id="sbar" aria-expanded="${slipOpen}" aria-controls="sbody">
+      <span class="t">Parlay</span><span>${n} leg${n===1?'':'s'}</span><span class="p num">${(price*100).toFixed(1)}¢</span><span class="num">pays ${(1/price).toFixed(2)}×</span><span class="more">${slipOpen?'Hide slip':'Show slip'}</span></button>
+    <div class="slip-body" id="sbody"${slipOpen?'':' hidden'}>
+      ${DROPPED?`<div class="warn">${DROPPED} saved leg${DROPPED===1?' was':'s were'} removed because ${DROPPED===1?'it is':'they are'} no longer on today's page.</div>`:''}
+      <ol class="legs">${SLIP.map((r,i)=>`<li class="leg"><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
+        <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}, ${r.streak} ${r.kind==='h2h'?'meetings':'games'} in a row</div></div>
+        <div class="c num">${cents(r.ask)}¢</div><button type="button" data-i="${i}" aria-label="Remove ${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}" title="Remove">×</button></li>`).join('')}</ol>
+      ${n<2?'<p class="note">Add at least one more leg to make a parlay.</p>':''}
+      <div class="sum num"><span>Combined price, every leg must hit</span><b>${(price*100).toFixed(1)}¢</b>
+        <span><label class="stake">Stake $<input type="number" id="stake" min="1" step="1" inputmode="decimal" value="${STAKE}" aria-label="Stake in dollars"></label></span>
+        <b>pays <span class="big" id="ret">${money(STAKE/price)}</span></b></div>
+      ${twice.length?`<div class="warn">${twice.map(k=>esc(nm(SLIP.find(r=>r.name===k)))).join(' and ')} ${twice.length===1?'appears':'appear'} more than once. Lines on the same player move together, so Kalshi's real price will be higher than this, or it may not offer the combo.</div>`:''}
+      <div class="slip-acts">${TOKEN&&n>1?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers.join(',')}" target="_blank" rel="noopener">Open in Kalshi Helper</a>`:''}
+        <button type="button" class="btn${TOKEN?'':' go'}" id="scopy">Copy ${n} ticker${n===1?'':'s'}</button>
+        <button type="button" class="btn quiet" id="sclear">Clear slip</button></div>
+      <p class="note">The combined price multiplies the YES prices as if the legs were independent, before fees. Kalshi quotes the real combo price and only combines legs from supported collections.</p>
+    </div>`;
+  $('sbar').onclick=()=>{slipOpen=!slipOpen;drawSlip()};
+  el.querySelectorAll('.leg button').forEach(b=>b.onclick=()=>toggleLeg(SLIP[+b.dataset.i]));
+  $('stake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){STAKE=v;store();$('ret').textContent=money(STAKE/price)}};
+  $('scopy').onclick=e=>{copy(tickers.join(' '));e.target.textContent='Copied';setTimeout(()=>e.target.textContent=`Copy ${n} ticker${n===1?'':'s'}`,1400)};
+  $('sclear').onclick=()=>{SLIP=[];DROPPED=0;slipOpen=false;store();syncRows();drawSlip()};
+}
 function quick(rows){
-  const seen=new Set(),legs=[];
-  for(const r of [...rows].sort((a,b)=>b.streak-a.streak||b.line-a.line)){if(legs.length>=S.qpN)break;if(!r.ask||seen.has(r.name))continue;seen.add(r.name);legs.push(r)}
-  const el=$('qp'),open=el.open;
-  const pick=`<select id="qpn" aria-label="Number of legs">${[2,3,4,5,6].map(n=>`<option${n===S.qpN?' selected':''}>${n}</option>`).join('')}</select>`;
-  if(legs.length<2){el.innerHTML=`<summary><span class="t">Quick parlay</span><span class="note" style="margin:0">Fewer than two streaks here have a YES price.</span></summary>`;return}
-  const price=legs.reduce((p,r)=>p*r.ask,1),tickers=legs.map(r=>r.ticker).join(',');
-  el.innerHTML=`<summary><span class="t">Parlay the ${legs.length} longest streaks</span><span class="num">about ${(price*100).toFixed(1)}¢,</span><span class="pay num">pays ${(1/price).toFixed(2)}×</span><span class="more">${open?'Hide legs':'Show legs'}</span></summary>
-  <div class="body"><ol>${legs.map(r=>`<li>${esc(nm(r))}, ${r.line}+ ${esc(lab(r.label))}, <span class="num">YES ${cents(r.ask)}¢</span>. <a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener">Open on Kalshi</a></li>`).join('')}</ol>
-  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label>Legs ${pick}</label>${TOKEN?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers}" target="_blank">Open as parlay in Kalshi Helper</a>`:''}<button type="button" class="btn" id="qpcopy">Copy tickers</button></div>
-  <div class="note">The price multiplies the legs' YES prices as if they were independent. Kalshi quotes the real combo price, and only combines legs from supported collections.</div></div>`;
-  el.open=open;
-  el.ontoggle=()=>{const m=el.querySelector('.more');if(m)m.textContent=el.open?'Hide legs':'Show legs'};
-  $('qpcopy').onclick=e=>{copy(tickers.split(',').join(' '));e.target.textContent='Copied'};
-  $('qpn').onchange=e=>{S.qpN=+e.target.value;draw()};
+  const el=$('qp'),picks=[],seen=new Set();
+  for(const r of [...rows].sort(SORTS.streak)){if(picks.length>=S.qpN)break;if(!r.ask||seen.has(r.name))continue;seen.add(r.name);picks.push(r)}
+  if(picks.length<2){el.innerHTML='';return}
+  const pick=`<select id="qpn" aria-label="Number of legs">${[2,3,4,5,6].filter(n=>n<=Math.max(2,rows.filter(r=>r.ask).length)).map(n=>`<option${n===S.qpN?' selected':''}>${n}</option>`).join('')}</select>`;
+  el.innerHTML=`<span>Pick legs with <b style="color:var(--ink)">Add</b>, or start from the</span>${pick}<span>longest streaks here.</span><button type="button" class="btn" id="qpgo">${SLIP.length?'Replace slip with these':'Add them to the slip'}</button>`;
+  $('qpn').onchange=e=>{S.qpN=+e.target.value;quick(rows)};
+  $('qpgo').onclick=()=>{SLIP=picks.slice(0,MAX_LEGS);DROPPED=0;slipOpen=true;store();syncRows();drawSlip();quick(rows)};
 }
 const SORTS={streak:(a,b)=>b.streak-a.streak||b.line-a.line,line:(a,b)=>b.line-a.line||b.streak-a.streak,
   cheap:(a,b)=>(a.ask||9)-(b.ask||9)||b.streak-a.streak,dear:(a,b)=>(b.ask||0)-(a.ask||0)||b.streak-a.streak};
 function matchQ(...xs){const q=S.q.trim().toLowerCase();return !q||xs.some(x=>String(x||'').toLowerCase().includes(q))}
 function row(r){
   const h2h=S.kind==='h2h';
-  return `<article class="row">
+  return `<article class="row" data-k="${esc(rowKey(r))}">
     <div class="n" title="${r.streak} ${h2h?'meetings':'games'} in a row at ${r.line} or more"><b class="num">${r.streak}</b><small>${h2h?'meetings':'in a row'}</small></div>
     <div class="main" style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
       <div class="prop">${r.line}+ ${esc(lab(r.label))} <span>${esc(r.team)} vs ${esc(r.opp)}${r.league==='NFL'?', '+esc(wday(r.day)):''}${S.league==='All'?', '+esc(r.league):''}</span></div></div>
     <div class="marks">${tally(r.streak)}</div>
     <div class="price ${r.ask?'':'none'}">${r.ask?`<b class="num">YES ${cents(r.ask)}¢</b><small class="num">pays ${(1/r.ask).toFixed(2)}×</small>`:'<b>No price yet</b>'}</div>
-    <div class="acts"><a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" aria-label="Open ${esc(r.ticker)} on Kalshi" title="Open on Kalshi">${ICON_LINK}</a><button type="button" data-t="${esc(r.ticker)}" aria-label="Copy ticker ${esc(r.ticker)}" title="Copy ticker">${ICON_COPY}</button></div>
+    <div class="acts"><button type="button" class="add" aria-pressed="false">Add</button><a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" aria-label="Open ${esc(r.ticker)} on Kalshi" title="Open on Kalshi">${ICON_LINK}</a><button type="button" class="cp" data-t="${esc(r.ticker)}" aria-label="Copy ticker ${esc(r.ticker)}" title="Copy ticker">${ICON_COPY}</button></div>
   </article>`}
 function draw(){
   save();
@@ -626,6 +699,8 @@ function draw(){
   $('count').innerHTML=`<span>${rows.length} streak${rows.length===1?'':'s'}</span><span>${priced} with a YES price</span>`;
   $('list').innerHTML=rows.length?rows.map(row).join(''):`<div class="empty">${S.q?`Nothing matches “${esc(S.q)}”. Try a last name or a team abbreviation.`:S.league!=='All'&&D.sub[S.league].includes('Team Goals')&&S.kind==='form'?'No soccer streaks yet. Kalshi lists team-goal and match-goal lines a few days before kickoff.':'No one has hit a Kalshi line in every recent game on this slate.'}</div>`;
   $('list').querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>copy(b.dataset.t,b));
+  $('list').querySelectorAll('.add').forEach(b=>b.onclick=()=>toggleLeg(BYKEY.get(b.closest('.row').dataset.k)));
+  syncRows();
 }
 const n1=v=>Number.isInteger(v)?v:v.toFixed(1);
 function bar(t,lo,hi,line){
@@ -660,6 +735,7 @@ $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
 $('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
+drawSlip();
 </script></body></html>
 """
 

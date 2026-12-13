@@ -10,6 +10,8 @@ python3 streaks.py --selftest  # check the streak math
 python3 streaks.py --sample    # write sample.html with made-up data to test the layout offline
 ```
 
+Tap **Add** on any streak to build a parlay. The slip at the bottom shows the combined YES price and what a stake would pay, warns when the same player appears twice, and copies the tickers. It is saved in your browser until you clear it.
+
 To rebuild the live page now, open the Actions tab, pick **Streaks page** and click **Run workflow**.
 
 Streaks show past results against Kalshi lines. They are not predictions or betting advice.
