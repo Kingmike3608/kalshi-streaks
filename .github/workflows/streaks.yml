@@ -28,7 +28,10 @@ jobs:
           python-version: "3.12"
       - run: python streaks.py --selftest
       # Fails (and leaves the live page as it was) if every league's data is unreachable.
-      - run: mkdir -p site && python streaks.py --out site/index.html && test -s site/index.html
+      # results.json lets ladder rungs mark themselves; the last published copy carries what's being followed.
+      - run: mkdir -p site && python streaks.py --out site/index.html --results site/results.json && test -s site/index.html
+        env:
+          RESULTS_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/results.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

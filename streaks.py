@@ -11,6 +11,7 @@ to Kalshi's game total. Writes streaks.html next to this file.
   python3 streaks.py             # rebuild today's page
   python3 streaks.py --out PATH  # write it somewhere else (the app's daily job does this)
   python3 streaks.py --if-due     # rebuild only if a RUN_HOURS slot passed since the last good build
+  python3 streaks.py --out site/index.html --results site/results.json  # also publish settled results
   python3 streaks.py --selftest  # check the streak math
 """
 import json
@@ -637,6 +638,9 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .why1{white-space:normal!important;color:var(--faint)!important}
 .lad p{margin:6px 0}
 .lad summary{cursor:pointer;font-weight:600}
+.legstat{list-style:none;margin:10px 0 0;padding:0;font-size:14px}.legstat li{display:flex;gap:10px;align-items:baseline;padding:4px 0}
+.ls{flex:none;width:68px;text-align:center;border-radius:3px;font-size:12px;font-weight:700;padding:2px 0;background:#eceff1;color:var(--mut)}
+.ls.yes{background:var(--ink);color:#fff}.ls.no{background:var(--red);color:#fff}.ls.void{background:#fdf0f1;color:var(--red)}
 .hist{margin:8px 0 0;padding-left:0;list-style:none;font-size:14px}.hist li{padding:4px 0}
 .ll a.c{color:var(--ink);text-decoration:none}.ll a.c:hover{text-decoration:underline}
 .btn{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:6px 11px;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;color:var(--ink)}
@@ -1078,9 +1082,23 @@ const lowerAsk=s=>s.replace('’',"'");
 // Ladder challenge: one ~2x parlay a day, the payout rolled into the next rung, for as long as it keeps hitting.
 // A miss starts a new run from the starting stake. Saved in this browser; results are marked by hand.
 const LKEY='streaks-ladder',TODAY=D.iso||D.today,AHEAD=5;
-function ladderState(){let L;try{L=JSON.parse(localStorage.getItem(LKEY+'-'+S.sport)||'null')}catch(e){}
+function ladderState(sp=S.sport){let L;try{L=JSON.parse(localStorage.getItem(LKEY+'-'+sp)||'null')}catch(e){}
   return L&&Array.isArray(L.steps)?L:{start:10,steps:[]}}
-function saveLadder(L){try{localStorage.setItem(LKEY+'-'+S.sport,JSON.stringify(L))}catch(e){}}
+function saveLadder(L,sp=S.sport){try{localStorage.setItem(LKEY+'-'+sp,JSON.stringify(L))}catch(e){}}
+// Auto-marking: results.json (published by each hourly build) holds Kalshi's settlement for every market the
+// ladder could pick. All legs YES marks the rung hit, any NO marks it missed; a voided leg is left to you.
+let RES=null,RES_AT='';
+const legResult=l=>RES&&RES[l.ticker]||'';
+function autoMark(){let changed=[];
+  for(const sp of SPORTS){const L=ladderState(sp),st=L.steps[L.steps.length-1];if(!st||st.result)continue;
+    const rs=st.legs.map(legResult);
+    if(rs.includes('no')){st.result='lost';st.auto=true}else if(rs.length&&rs.every(r=>r==='yes')){st.result='won';st.auto=true}else continue;
+    saveLadder(L,sp);changed.push(sp)}
+  return changed}
+function loadResults(){
+  if(!SPORTS.some(sp=>{const L=ladderState(sp),st=L.steps[L.steps.length-1];return st&&!st.result}))return;
+  fetch('results.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;RES=d.results||{};RES_AT=d.updated||'';
+    autoMark();if(S.kind==='ladder')draw()}).catch(()=>{})}
 function ladderMath(L){const start=+L.start||10,steps=L.steps;
   let cut=-1;steps.forEach((st,i)=>{if(st.result==='lost')cut=i});
   const run=steps.slice(cut+1),last=steps[steps.length-1];
@@ -1105,12 +1123,14 @@ function drawLadder(){
   if(M.pending){const st=M.pending;
     html+=`<section class="lad"><h3>Rung ${rung} is locked in for ${esc(st.dayLabel||st.date)}</h3>
       <p class="num">${money(st.stake)} on ${st.legs.length} legs at ${(st.price*100).toFixed(1)}¢ pays about <b>${money(st.stake*st.pay)}</b> (${st.pay.toFixed(2)}×) if every leg hits.</p>
+      <ul class="legstat">${st.legs.map(l=>{const r=legResult(l);return `<li><span class="ls ${r||'wait'}">${{yes:'Hit',no:'Missed',void:'Voided'}[r]||'Waiting'}</span>${esc(l.desc||nm(l)+' '+l.line+'+ '+lab(l.label))}</li>`}).join('')}</ul>
+      <p class="lf">${RES?`Kalshi's results as of ${esc(RES_AT)}. `:''}This rung marks itself once Kalshi settles every leg (checked hourly)${st.legs.some(l=>legResult(l)==='void')?'. A voided leg needs you to decide, so mark it yourself':''}. You can also mark it now.</p>
       <div class="slip-acts"><button type="button" class="btn go" id="lwon">Every leg hit</button><button type="button" class="btn" id="llost">A leg missed</button>
       <button type="button" class="btn" id="lslip">Load into slip</button><button type="button" class="btn quiet" id="lundo">Undo lock-in</button></div>
       ${deepParlay(st)}<ol class="deeps">${st.legs.map(deepLeg).join('')}</ol>
-      <p class="lf">Once the games are over, check each leg on Kalshi and mark the result.</p></section>`;
+</section>`;
   } else if(M.last&&M.last.date===TODAY){
-    html+=`<section class="lad"><h3>${M.last.result==='won'?`Rung ${M.run.length} hit. Bankroll ${money(M.bank)}.`:`Rung ${M.lostRung} missed. Run ${M.runs-1} ended after ${M.lostRung-1} rung${M.lostRung===2?'':'s'} hit.`}</h3>
+    html+=`<section class="lad"><h3>${M.last.result==='won'?`Rung ${M.run.length} hit${M.last.auto?', marked from Kalshi\u2019s results':''}. Bankroll ${money(M.bank)}.`:`Rung ${M.lostRung} missed${M.last.auto?', marked from Kalshi\u2019s results':''}. Run ${M.runs-1} ended ${M.lostRung===1?'on its first rung':`after ${M.lostRung-1} rung${M.lostRung===2?'':'s'} hit`}.`}</h3>
       <p class="lf">${M.last.result==='won'?'Rung '+(M.run.length+1)+' opens tomorrow with tomorrow’s streaks.':'Run '+M.runs+' starts tomorrow at rung 1 with '+money(M.start)+'.'}</p></section>`;
   } else {
     pick=ladderPick(S.sport);
@@ -1124,7 +1144,7 @@ function drawLadder(){
       <p class="lf">Each rung is about a coin flip at Kalshi's prices, and the chance of ${rung+9} rungs in a row is about 1 in ${Math.round(Math.pow(pick.pay,10)).toLocaleString()} from here, before fees. Only stake what you're fine losing.</p>`
       :`<p class="lf">No ${esc(S.sport.toLowerCase())} mix with a season record better than Kalshi's price pays between 2× and 2.4× today. Check back after the next update.</p>`)+`</section>`;
   }
-  if(L.steps.length){let run=1,k=0;const items=L.steps.map(st=>{k++;const line=`<li class="num"><b>Run ${run}, rung ${k}</b>, ${esc(st.dayLabel||st.date)}: ${money(st.stake)} at ${st.pay.toFixed(2)}×, ${st.result==='won'?'hit':st.result==='lost'?'missed':'waiting'}<br><span class="sub">${st.legs.map(r=>r.desc?esc(r.desc):esc(nm(r))+' '+r.line+'+ '+esc(lab(r.label))).join(', ')}</span></li>`;if(st.result==='lost'){run++;k=0}return line});
+  if(L.steps.length){let run=1,k=0;const items=L.steps.map(st=>{k++;const line=`<li class="num"><b>Run ${run}, rung ${k}</b>, ${esc(st.dayLabel||st.date)}: ${money(st.stake)} at ${st.pay.toFixed(2)}×, ${st.result==='won'?'hit':st.result==='lost'?'missed':'waiting'}${st.auto?' (from Kalshi)':''}<br><span class="sub">${st.legs.map(r=>r.desc?esc(r.desc):esc(nm(r))+' '+r.line+'+ '+esc(lab(r.label))).join(', ')}</span></li>`;if(st.result==='lost'){run++;k=0}return line});
     html+=`<details class="lad"><summary>Every rung so far (${L.steps.length})</summary><ol class="hist">${items.reverse().join('')}</ol></details>`}
   $('list').innerHTML=html;
   const redraw=()=>drawLadder(),on=(id,fn)=>{const el=$(id);if(el)el.onclick=fn};
@@ -1134,7 +1154,7 @@ function drawLadder(){
   on('lslip',()=>{const legs=(M.pending?M.pending.legs:pick.legs).map(l=>BYKEY.get(l.kind+'|'+l.ticker)).filter(Boolean);
     SLIP=legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=false;store();syncRows();drawSlip()});
   if($('lstake'))$('lstake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){L.start=v;saveLadder(L);$('lret').textContent=money(v*pick.pay)}};
-  on('llock',()=>{L.steps.push({date:TODAY,dayLabel:D.today,stake:M.won?M.bank:M.start,legs:pick.legs.map(snap),price:pick.price,pay:pick.pay,min:pick.min,result:null});saveLadder(L);redraw()});
+  on('llock',()=>{L.steps.push({date:TODAY,dayLabel:D.today,stake:M.won?M.bank:M.start,legs:pick.legs.map(snap),price:pick.price,pay:pick.pay,min:pick.min,result:null});saveLadder(L);redraw();loadResults()});
 }
 function drawLongs(rows){
   const priced=rows.filter(r=>r.ask&&r.ask<1).length;
@@ -1184,9 +1204,10 @@ addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; you mark each rung as hit or missed, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent; injuries and lineups are not checked. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked hourly), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent; injuries and lineups are not checked. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
+loadResults();setInterval(loadResults,15*60*1000);
 // First-visit tour: points at real parts of the page, one step at a time. Seen once per browser; the link replays it.
 const TOUR=[
   {t:'Welcome to 100% Streaks',b:'This page checks Kalshi player and team lines for upcoming games against real results, and lists the ones that have hit in every recent game. It rebuilds every hour.'},
@@ -1296,6 +1317,10 @@ def selftest():
     assert score({"score": {"value": 3.0}}) == 3 and score({"score": "101"}) == 101 and score({}) is None
     assert spread([1, 3, 2]) == dict(avg=2.0, min=1, max=3)
     assert analysis([30, None, 25.0, 31.5], 26, [27, 20]) == dict(vals=[30, 25, 31.5], hits=2, n=3, vs=[1, 2])
+    today = datetime(2026, 12, 13).date()
+    watch, results = merge_watch(dict(watch={"OLD": "2026-12-01", "KEEP": "2026-12-10"}, results={"OLD": "yes", "KEEP": "no"}),
+                                 ["KEEP", "NEW"], today)
+    assert watch == {"KEEP": "2026-12-10", "NEW": "2026-12-13"} and results == {"KEEP": "no"}
     import os, tempfile
     with tempfile.NamedTemporaryFile() as f:
         page, day = Path(f.name), datetime(2026, 11, 14)
@@ -1334,10 +1359,63 @@ def wait_for_network(tries=10, pause=30):
             time.sleep(pause)
 
 
-def write(out=OUT):
+RESULTS_DAYS = 8  # how long a ladder-eligible market is followed until Kalshi settles it
+
+
+def merge_watch(prev, tickers, today):
+    """Add today's ladder-eligible tickers to the follow list and drop anything first seen RESULTS_DAYS ago."""
+    watch = {t: d for t, d in (prev.get("watch") or {}).items() if d >= str(today - timedelta(days=RESULTS_DAYS))}
+    for t in tickers:
+        watch.setdefault(t, str(today))
+    results = {t: r for t, r in (prev.get("results") or {}).items() if t in watch}
+    return watch, results
+
+
+def update_results(rows, today, prev):
+    """Settlement of every market the ladder could have picked, so the page can mark rungs by itself.
+    Public market data: no account or key involved. Each ticker is looked up once its game date has passed,
+    until Kalshi reports a result: "yes", "no", or "void" when it finalized without one."""
+    eligible = [r["ticker"] for r in rows if r["kind"] in ("form", "game") and 0.3 <= r["ask"] <= 0.97
+                and r.get("an", {}).get("n", 0) >= LADDER_MIN_GAMES]
+    watch, results = merge_watch(prev, eligible, today)
+    due_now = [t for t in watch if t not in results and (event_date(t) or today) <= today]
+    for i in range(0, len(due_now), 100):
+        for m in get(f"{KALSHI}/markets?tickers={','.join(due_now[i:i + 100])}&limit=1000").get("markets", []):
+            res = (m.get("result") or "").lower()
+            if res in ("yes", "no"):
+                results[m["ticker"]] = res
+            elif m.get("status") in ("finalized", "settled"):
+                results[m["ticker"]] = "void"
+    print(f"results: following {len(watch)} markets, {len(results)} settled ({len(due_now)} checked)", file=sys.stderr)
+    return dict(updated=datetime.now(ZoneInfo("America/New_York")).strftime("%b %-d, %-I:%M %p ET"),
+                results=results, watch=watch)
+
+
+def previous_results(path):
+    """Last run's results.json: from RESULTS_URL (the live site, since each CI run starts empty), else the local file."""
+    import os
+    url = os.environ.get("RESULTS_URL")
+    try:
+        if url:
+            return get(url)
+    except Exception as e:
+        print(f"results: no previous file at {url} ({e})", file=sys.stderr)
+    try:
+        return json.loads(Path(path).read_text())
+    except Exception:
+        return {}
+
+
+def write(out=OUT, results_path=None):
     wait_for_network()
     now = datetime.now(ZoneInfo("America/New_York"))
     rows, games = build(now.date())
+    if results_path:  # a failure here only means rungs aren't marked this hour
+        try:
+            data = update_results(rows, now.date(), previous_results(results_path))
+            Path(results_path).write_text(json.dumps(data, separators=(",", ":")))
+        except Exception as e:
+            print(f"results: not updated ({type(e).__name__}: {e})", file=sys.stderr)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(render(rows, games, now.date(), now.strftime("%b %-d, %-I:%M %p ET")))
     tmp.replace(out)  # swap in whole, so a reader never sees a half-written page
@@ -1354,7 +1432,8 @@ def main():
     if "--if-due" in sys.argv and not due(out):
         return
     try:
-        print(f"{datetime.now():%Y-%m-%d %H:%M} wrote {out} ({write(out)} streaks)")
+        results = Path(sys.argv[sys.argv.index("--results") + 1]) if "--results" in sys.argv else None
+        print(f"{datetime.now():%Y-%m-%d %H:%M} wrote {out} ({write(out, results)} streaks)")
     except RuntimeError as e:  # offline: the next check retries
         print(f"{datetime.now():%Y-%m-%d %H:%M} not rebuilt: {e}", file=sys.stderr)
 
