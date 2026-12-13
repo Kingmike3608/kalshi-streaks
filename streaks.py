@@ -101,7 +101,7 @@ INSIGHT_GAMES = 10  # the Games view summarizes each team's last 10 completed ga
 H2H_SEASONS = 3  # head-to-head looks at this season and the two before it, playoffs included
 
 
-def get(url, tries=4):
+def get(url, tries=6):
     req = urllib.request.Request(url, headers={"User-Agent": "streaks/1.0"})
     for i in range(tries):
         try:
@@ -110,7 +110,7 @@ def get(url, tries=4):
         except urllib.error.HTTPError as e:
             if e.code != 429 or i == tries - 1:  # rate limited: back off and retry
                 raise
-            time.sleep(2 * (i + 1))
+            time.sleep(3 * (i + 1))
 
 
 def norm(name):
@@ -124,6 +124,7 @@ def event_date(event_ticker):
     return datetime(2000 + int(m[1]), MONTHS[m[2]], int(m[3])).date() if m else None
 
 
+@lru_cache(maxsize=None)
 def markets(series, today, days):
     out, cursor = [], ""
     while True:
@@ -282,6 +283,18 @@ def streak(values, line):
     return n
 
 
+def analysis(values, line, vs=None):
+    """What the page needs to explain a pick: the last 10 values (newest first), how often the line was hit in
+    every game counted, and (for recent form) the record against today's opponent."""
+    clean = [v for v in values if v is not None]
+    a = dict(vals=[int(v) if float(v).is_integer() else round(v, 1) for v in clean[:10]],
+             hits=sum(v >= line for v in clean), n=len(clean))
+    if vs is not None:
+        cv = [v for v in vs if v is not None]
+        a["vs"] = [sum(v >= line for v in cv), len(cv)]
+    return a
+
+
 def best_line(values, lines, min_games):
     """Highest line hit in the last min_games+ games in a row: (line, streak) or None."""
     for line in sorted(lines, reverse=True):
@@ -342,11 +355,13 @@ def build_league(league, cfg, today):
             totals.setdefault(g["id"], {})[over_line(m)] = m
     by_id = {g["id"]: g for g in games}
 
-    def team_row(tab, label, g, t, line, n, m):
+    def team_row(tab, label, g, t, line, n, m, key):
         other = next(x for x in g["teams"] if x["id"] != t["id"])
+        past = hist.get(t["id"], [])
         return dict(kind="form", league=league, tab=tab, name=t["name"], team=t["abbr"], opp=other["abbr"],
                     logo=t["logo"], label=label, line=line, streak=n, ticker=m["ticker"], is_team=True,
-                    ask=float(m.get("yes_ask_dollars") or 0), day=local_day(g["date"]))
+                    ask=float(m.get("yes_ask_dollars") or 0), day=local_day(g["date"]),
+                    an=analysis([x[key] for x in past], line, [x[key] for x in past if x["opp"] == other["id"]]))
     if cfg.get("soccer"):
         team_lines = {}  # (game id, team id) -> {goals needed: market}
         for m in markets(f"KX{cfg['code']}TEAMTOTAL", today, cfg["days"]):
@@ -359,14 +374,80 @@ def build_league(league, cfg, today):
             hit = best_line([x["scored"] for x in hist.get(tid, [])], by_line, cfg["min_games"])
             if hit:
                 t = next(x for x in by_id[gid]["teams"] if x["id"] == tid)
-                rows.append(team_row("Team Goals", "Goals", by_id[gid], t, hit[0], hit[1], by_line[hit[0]]))
+                rows.append(team_row("Team Goals", "Goals", by_id[gid], t, hit[0], hit[1], by_line[hit[0]], "scored"))
         for gid, by_line in totals.items():
             for t in by_id[gid]["teams"]:
                 hit = best_line([x["total"] for x in hist.get(t["id"], [])], by_line, cfg["min_games"])
                 if hit:
-                    rows.append(team_row("Match Goals", "Match Goals", by_id[gid], t, hit[0], hit[1], by_line[hit[0]]))
-    print(f"{league}: {len(games)} games, {len(totals)} with a Kalshi total", file=sys.stderr)
-    return rows, [insight(league, g, hist, totals.get(g["id"], {})) for g in games]
+                    rows.append(team_row("Match Goals", "Match Goals", by_id[gid], t, hit[0], hit[1], by_line[hit[0]], "total"))
+    lines = game_lines(league, cfg, today, games, hist, codes, find_game)
+    print(f"{league}: {len(games)} games, {len(totals)} with a Kalshi total, {len(lines)} game lines for the ladder",
+          file=sys.stderr)
+    return rows + lines, [insight(league, g, hist, totals.get(g["id"], {})) for g in games]
+
+
+def season_chance(row):
+    """The ladder's estimate: hit rate this season with one hit and one miss mixed in, both teams averaged for game totals."""
+    f = lambda a: (a["hits"] + 1) / (a["n"] + 2)
+    return (f(row["an"]) + f(row["an2"])) / 2 if "an2" in row else f(row["an"])
+
+
+LADDER_MIN_GAMES = 8  # a game line needs this many games of history before the ladder will consider it
+
+
+def game_lines(league, cfg, today, games, hist, codes, find_game):
+    """Winner, spread, game-total and team-total markets with each side's season record against the line, for the
+    ladder (kind="game"). Kept only when priced 30-97 cents and both teams have LADDER_MIN_GAMES of history."""
+    out = []
+
+    def team_of(m, g):
+        code = re.match(r"[A-Z]+", m["ticker"].rsplit("-", 1)[1])
+        return g and code and code[0] in codes and match_team(code[0], codes[code[0]], g["teams"])
+
+    def add(g, t, m, tab, desc, label, line, key, total=False):
+        ask = float(m.get("yes_ask_dollars") or 0)
+        other = next(x for x in g["teams"] if x["id"] != t["id"])
+        mine, theirs = hist.get(t["id"], []), hist.get(other["id"], [])
+        if not 0.3 <= ask <= 0.97 or min(len(mine), len(theirs) if total else len(mine)) < LADDER_MIN_GAMES:
+            return
+        vals = [key(x) for x in mine]
+        row = dict(kind="game", league=league, tab=tab, name=t["name"], team=t["abbr"], opp=other["abbr"], logo=t["logo"],
+                   label=label, line=line, streak=streak(vals, line), ticker=m["ticker"], ask=ask, is_team=True,
+                   day=local_day(g["date"]), desc=desc, an=analysis(vals, line, [key(x) for x in mine if x["opp"] == other["id"]]))
+        if total:
+            row["an2"] = dict(analysis([key(x) for x in theirs], line), team=other["abbr"])
+        if season_chance(row) >= 0.6 and season_chance(row) > ask:  # the page's ladder only picks these
+            out.append(row)
+    unit = "goals" if cfg.get("soccer") or league == "NHL" else "points"
+    for m in markets(f"KX{cfg['code']}GAME", today, cfg["days"]):
+        if m["ticker"].endswith("-TIE"):
+            continue
+        g = find_game(m["event_ticker"])
+        t = team_of(m, g)
+        if t:
+            add(g, t, m, "Winner", f"{t['name']} to win", "win margin", 1, lambda x: x["scored"] - x["allowed"])
+    for m in markets(f"KX{cfg['code']}SPREAD", today, cfg["days"]):
+        g = find_game(m["event_ticker"])
+        t = team_of(m, g)
+        if t:
+            need = over_line(m)
+            add(g, t, m, "Spread", f"{t['name']} to win by {need}+ {unit}", "win margin", need,
+                lambda x: x["scored"] - x["allowed"])
+    for m in markets(f"KX{cfg['code']}TOTAL", today, cfg["days"]):
+        g = find_game(m["event_ticker"])
+        if g:
+            need = over_line(m)
+            a, b = g["teams"]
+            add(g, a, m, "Game total", f"{a['abbr']} vs {b['abbr']}: {need}+ total {unit}", f"total {unit}", need,
+                lambda x: x["total"], total=True)
+    if not cfg.get("soccer"):  # soccer team totals are already streak rows
+        for m in markets(f"KX{cfg['code']}TEAMTOTAL", today, cfg["days"]):
+            g = find_game(m["event_ticker"])
+            t = team_of(m, g)
+            if t:
+                need = over_line(m)
+                add(g, t, m, "Team total", f"{t['name']} {need}+ {unit}", unit, need, lambda x: x["scored"])
+    return out
 
 
 def local_day(iso):
@@ -431,14 +512,16 @@ def player_rows(league, cfg, today, games):
             label, stat = cfg["series"][series]
             tab = label if league != "NFL" else (p["pos"] if p["pos"] in NFL_TABS else "")
             for kind, played, min_games in (("form", form, cfg["min_games"]), ("h2h", h2h, cfg["min_h2h"])):
-                hit = best_line([stat(g) for g in played], by_line, min_games)
+                values = [stat(g) for g in played]
+                hit = best_line(values, by_line, min_games)
                 if not hit:
                     continue
                 line, n = hit
                 m = by_line[line]
                 rows.append(dict(kind=kind, league=league, tab=tab, name=p["name"], team=p["team"], opp=p["opp"],
                                  logo=p["logo"], label=label, line=line, streak=n, ticker=m["ticker"],
-                                 ask=float(m.get("yes_ask_dollars") or 0), day=str(event_date(m["event_ticker"]))))
+                                 ask=float(m.get("yes_ask_dollars") or 0), day=str(event_date(m["event_ticker"])),
+                                 an=analysis(values, line, [stat(g) for g in h2h] if kind == "form" else None)))
     return rows
 
 
@@ -446,7 +529,7 @@ def render(rows, games, today, built, sample=False):
     sub = {lg: list(NFL_TABS if lg == "NFL" else SOCCER_TABS if c.get("soccer") else (v[0] for v in c["series"].values()))
            for lg, c in LEAGUES.items()}
     data = json.dumps(dict(rows=rows, games=games, sub=sub, leagues=list(LEAGUES),
-                           today=today.strftime("%A, %B %-d"), built=built, sample=sample))
+                           today=today.strftime("%A, %B %-d"), iso=today.strftime("%Y-%m-%d"), built=built, sample=sample))
     return TEMPLATE.replace("__DATA__", data.replace("</", "<\\/"))
 
 
@@ -518,6 +601,44 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .ll .who{font-size:15px}.ll .sub{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ll .c{font-weight:700}
 .lf{margin:8px 0 0;color:var(--mut);font-size:13px}
+.rungs{list-style:none;margin:0;padding:0 0 2px;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin}
+.rung{flex:1 0 72px}
+.rung{background:#fff;border-radius:4px;padding:9px 2px 8px;text-align:center}
+.rung b{display:block;font:800 24px/1 var(--disp)}
+.rung small{display:block;font-size:11.5px;color:var(--mut);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rung.won{background:var(--ink);color:#fff}.rung.won small{color:#b7c1cb}
+.rung.lost{background:var(--red);color:#fff}.rung.lost small{color:#fde0e3}
+.rung.cur{box-shadow:inset 0 0 0 2px var(--ink)}
+.lad{display:block;background:#fff;border-radius:6px;padding:14px 16px;margin-top:12px}
+.lad h3{font:600 16px/1.35 var(--body);margin:0 0 6px}
+.why{margin-top:14px;border-top:1px solid var(--rule);padding-top:12px}
+.why h4,.deeps h4{font:600 15px var(--body);margin:0 0 4px}
+.why ul{margin:0;padding-left:18px;font-size:14px}.why li{margin:5px 0;max-width:72ch}
+.deeps{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.deep{border:1px solid var(--rule);border-radius:6px;padding:12px 14px}
+.dh{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.dh .who{font-size:15.5px}.dh .sub{font-size:13px;color:var(--mut)}
+.dh .c{font-weight:700;color:var(--ink);text-decoration:none;white-space:nowrap}.dh .c:hover{text-decoration:underline}
+.chart{position:relative;height:84px;display:flex;align-items:flex-end;gap:4px;margin:16px 24px 2px 0;border-bottom:1px solid var(--rule)}
+.chart>span{flex:1;position:relative;height:100%;min-width:0}
+.chart .cb{position:absolute;left:0;right:0;border-radius:2px;background:#c9d3dc}
+.chart .cb.ok{background:var(--ink)}.chart .cb.no{background:#e9a1a8}
+.chart i{position:absolute;left:0;right:0;text-align:center;font-style:normal;font-size:10.5px;color:var(--mut);line-height:14px;margin-bottom:1px}
+.chart s{position:absolute;left:0;right:0;border-top:1px solid var(--faint)}
+.chart-who{font-size:12.5px;color:var(--mut);margin-top:12px}
+.chart b{position:absolute;left:0;right:0;border-top:2px dashed var(--red);height:0}
+.chart b em{position:absolute;right:-24px;top:-9px;font-style:normal;font-size:11px;font-weight:700;color:var(--red);background:#fff;padding:0 3px}
+.chart-cap{margin-right:24px;display:flex;justify-content:space-between;font-size:11px;color:var(--faint)}
+.facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:10px 0 0;font-size:14px}
+.facts dt{color:var(--mut)}.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.flags{margin:10px 0 0;padding:8px 10px 8px 26px;background:#fdf0f1;border-left:3px solid var(--red);font-size:13px}.flags li{margin:3px 0}
+.mini{margin-top:4px;font-size:13px}.mini summary{cursor:pointer;color:var(--mut);text-decoration:underline;text-underline-offset:3px;width:max-content}
+.mini ul{margin:6px 0 0;padding-left:16px;color:var(--ink)}.mini li{margin:3px 0}
+.why1{white-space:normal!important;color:var(--faint)!important}
+.lad p{margin:6px 0}
+.lad summary{cursor:pointer;font-weight:600}
+.hist{margin:8px 0 0;padding-left:0;list-style:none;font-size:14px}.hist li{padding:4px 0}
+.ll a.c{color:var(--ink);text-decoration:none}.ll a.c:hover{text-decoration:underline}
 .btn{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:6px 11px;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;color:var(--ink)}
 .btn:hover{border-color:var(--ink)}
 .btn.go{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -619,6 +740,9 @@ body.has-slip .wrap{padding-bottom:110px}
   .main{grid-area:main;min-width:0}.price{grid-area:price;align-self:start}.marks{grid-area:marks}.acts{grid-area:acts;margin-right:-6px}
   .who{font-size:15px}
   .acts .cp{display:none}
+  .rung{flex-basis:62px}
+  .facts{grid-template-columns:minmax(0,1fr)}.facts dt{margin-top:6px}
+  .lad,.deep{padding:12px}.chart{gap:2px}.chart i{font-size:9.5px}
   .views{gap:16px}.views button{font-size:14.5px}
   .lh .x{font-size:36px;min-width:0}.lh{flex-wrap:wrap;gap:8px 14px}.lh .btn{order:3;width:100%}
   .long.none .lh p{flex-basis:100%}
@@ -660,7 +784,7 @@ const D=__DATA__;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const TOKEN=new URLSearchParams(location.search).get('token');
-const KINDS={form:'Recent form',h2h:'Head to head',games:'Games',longshot:'Longshots'};
+const KINDS={form:'Recent form',h2h:'Head to head',games:'Games',longshot:'Longshots',ladder:'Ladder'};
 let AIM='';
 const S=Object.assign({kind:'form',league:'All',tab:'',q:'',sort:'streak',qpN:4},
   Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
@@ -668,7 +792,7 @@ S.qpN=+S.qpN||4;
 const ICON_LINK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
 const ICON_COPY='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/></svg>';
 $('stamp').textContent=D.today+'. Updated '+D.built+'.'; $('sample').hidden=!D.sample;
-function save(){const h=new URLSearchParams();for(const k of ['kind','league','tab','q','sort'])if(S[k]&&!(k==='kind'&&S[k]==='form')&&!(k==='league'&&S[k]==='All')&&!(k==='sort'&&S[k]==='streak'))h.set(k,S[k]);
+function save(){const h=new URLSearchParams();for(const k of ['kind','league','tab','q','sort','sport'])if(S[k]&&!(k==='kind'&&S[k]==='form')&&!(k==='league'&&S[k]==='All')&&!(k==='sort'&&S[k]==='streak'))h.set(k,S[k]);
   history.replaceState(null,'',h.toString()?'#'+h:location.pathname+location.search)}
 function nm(r){return r.is_team?r.name:short(r.name)}
 function short(n){const p=n.split(' ');return p.length>1?p[0][0]+'. '+p.slice(1).join(' '):n}
@@ -725,7 +849,7 @@ function drawSlip(){
     <div class="slip-body" id="sbody"${slipOpen?'':' hidden'}>
       ${DROPPED?`<div class="warn">${DROPPED} saved leg${DROPPED===1?' was':'s were'} removed because ${DROPPED===1?'it is':'they are'} no longer on today's page.</div>`:''}
       <ol class="legs">${SLIP.map((r,i)=>`<li class="leg"><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
-        <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}, ${r.streak} ${r.kind==='h2h'?'meetings':'games'} in a row</div></div>
+        <div class="sub">${r.desc?esc(r.desc):`${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}, ${r.streak} ${r.kind==='h2h'?'meetings':'games'} in a row`}</div></div>
         <div class="c num">${cents(r.ask)}¢</div><button type="button" data-i="${i}" aria-label="Remove ${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}" title="Remove">×</button></li>`).join('')}</ol>
       ${n<2?'<p class="note">Add at least one more leg to make a parlay.</p>':''}
       <div class="sum num"><span>Combined price, every leg must hit</span><b>${(price*100).toFixed(1)}¢</b>
@@ -798,7 +922,8 @@ function quick(rows){
   el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below. Tap <b>Add</b> on any streak to build your own.</p>`+
     sugs.map(({T,s},i)=>s?`<div class="sug"><div class="x num">${fmtX(T)}</div>
       <div class="lg">${s.legs.map(r=>`<span>${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}</span>`).join(', ')}
-        <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}</small></div>
+        <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}</small>
+        <details class="mini"><summary>Why</summary><ul>${s.legs.map(r=>`<li><b>${esc(nm(r))}</b>: ${reason(r)}.</li>`).join('')}</ul></details></div>
       <div class="pr num"><b>${(s.price*100).toFixed(1)}¢</b><small>pays ${s.pay.toFixed(2)}×</small></div>
       <button type="button" class="btn" data-s="${i}">Use this</button></div>`
       :`<div class="sug none"><div class="x num">${fmtX(T)}</div><div class="lg">No mix of these streaks pays between ${fmtX(T)} and ${fmtX(+(T*1.2).toFixed(1))}.</div></div>`).join('');
@@ -821,18 +946,23 @@ function draw(){
   save();
   btns($('kind'),Object.keys(KINDS).map(k=>KINDS[k]),KINDS[S.kind],v=>{S.kind=Object.keys(KINDS).find(k=>KINDS[k]===v);draw()});
   const games=S.kind==='games';
-  $('kick').textContent={h2h:'Kalshi lines a player or team has hit in every recent meeting with today’s opponent, over the last three seasons.',form:'Kalshi lines a player or team has hit in every one of their most recent games this season.',games:'Each team’s last 10 game totals, next to the total Kalshi is offering.',longshot:'Parlays paying 10× or more, built from the longest recent-form streaks. Most longshots lose: the prices below show how rarely Kalshi expects them to hit.'}[S.kind];
-  const longs=S.kind==='longshot';
-  const pool=games?D.games:D.rows.filter(r=>r.kind===(longs?'form':S.kind));
+  $('kick').textContent={h2h:'Kalshi lines a player or team has hit in every recent meeting with today’s opponent, over the last three seasons.',form:'Kalshi lines a player or team has hit in every one of their most recent games this season.',games:'Each team’s last 10 game totals, next to the total Kalshi is offering.',ladder:'One ladder per sport. Bet a parlay paying about 2× once a day and roll the payout into the next rung. It keeps climbing until a rung misses, then starts again from your stake. Picks can mix streaks, winners, spreads and totals, and each one comes with the numbers behind it.',longshot:'Parlays paying 10× or more, built from the longest recent-form streaks. Most longshots lose: the prices below show how rarely Kalshi expects them to hit.'}[S.kind];
+  const longs=S.kind==='longshot',ladder=S.kind==='ladder';
+  $('q').hidden=ladder;
+  const pool=games?D.games:D.rows.filter(r=>r.kind===(longs||ladder?'form':S.kind));
+  if(ladder){const have=SPORTS.filter(sp=>ladderPool(sp).length);if(!have.includes(S.sport))S.sport=have[0]||SPORTS[0];
+    btns($('tabs'),SPORTS,S.sport,v=>{S.sport=v;draw()},sp=>ladderPool(sp).length);btns($('sub'),[],'',()=>0);
+    $('title').textContent=S.sport+' ladder';document.title=$('title').textContent+' · 100% Streaks';
+    $('sort').hidden=true;$('qp').hidden=true;return drawLadder()}
   btns($('tabs'),['All',...D.leagues.filter(l=>pool.some(r=>r.league===l))],S.league,v=>{S.league=v;S.tab='';draw()},
     l=>pool.filter(r=>l==='All'||r.league===l).length);
   if(S.league!=='All'&&!pool.some(r=>r.league===S.league))S.league='All';
   const subs=S.league==='All'||games?[]:['',...D.sub[S.league]].filter(t=>!t||pool.some(r=>r.league===S.league&&r.tab===t));
   btns($('sub'),subs,S.tab,v=>{S.tab=v;draw()});
   const lg=S.league==='All'?'':S.league+' ';
-  $('title').textContent=games?lg+'Games today':longs?lg+'Longshots':S.kind==='h2h'?lg+'Head-to-head streaks':lg+'Streaks';
+  $('title').textContent=games?lg+'Games today':longs?lg+'Longshots':ladder?'Ladder challenge':S.kind==='h2h'?lg+'Head-to-head streaks':lg+'Streaks';
   document.title=$('title').textContent+' · 100% Streaks';
-  $('sort').hidden=games||longs; $('qp').hidden=games||longs;
+  $('sort').hidden=games||longs||ladder; $('qp').hidden=games||longs||ladder;
   $('q').placeholder=games?'Search team':'Search player or team';
   if(games)return drawGames();
   $('list').className='list';
@@ -846,6 +976,146 @@ function draw(){
   $('list').querySelectorAll('.add').forEach(b=>b.onclick=()=>toggleLeg(BYKEY.get(b.closest('.row').dataset.k)));
   syncRows();
 }
+// Reasons for a pick, from the numbers the build saved with each streak (r.an).
+const pct=x=>Math.round(x*100)+'%';
+const unit=r=>lab(r.label);
+function facts(r){const a=r.an||{},v=a.vals||[];
+  const inStreak=v.slice(0,Math.min(r.streak,v.length));
+  return {v,low:inStreak.length?Math.min(...inStreak):null,avg:v.length?v.reduce((x,y)=>x+y,0)/v.length:null,
+    rate:a.n?a.hits/a.n:null,hits:a.hits,n:a.n,vs:a.vs}}
+const n1x=v=>Number.isInteger(v)?String(v):v.toFixed(1);
+function reason(r){const f=facts(r),bits=[`${r.streak} straight`];
+  if(f.n)bits.push(`${f.hits} of ${f.n} ${r.kind==='h2h'?'meetings':'this season'}`);
+  if(f.low!=null)bits.push(`closest call ${n1x(f.low)}`);
+  bits.push(`Kalshi ${pct(r.ask)}`);
+  return bits.join(', ')}
+function flags(r){const f=facts(r),out=[],L=r.line;
+  if(f.low!=null&&r.streak>1&&r.tab!=='Winner'&&f.low-L<=Math.max(0,Math.floor(L*0.1)))out.push(`Thin cushion: the closest call in the streak was ${n1x(f.low)}, ${f.low===L?'exactly on':'just over'} the ${L}+ line.`);
+  if(f.n&&f.n<8)out.push(`Only ${f.n} games of data this season.`);
+  if(f.rate!=null&&f.rate<0.7)out.push(`Cleared this line in only ${pct(f.rate)} of games this season.`);
+  if(r.an2&&r.an2.n&&r.an2.hits/r.an2.n<0.6)out.push(`${esc(r.an2.team)}'s games reached it only ${r.an2.hits} of ${r.an2.n} times.`);
+  if(f.vs&&f.vs[1]>=2&&f.vs[0]/f.vs[1]<0.5)out.push(`Has cleared it in only ${f.vs[0]} of ${f.vs[1]} games against ${esc(r.opp)}.`);
+  return out}
+function chart(an,L,who){const v=(an&&an.vals||[]).slice().reverse();if(!v.length)return '';
+  const lo=Math.min(0,L,...v),hi=Math.max(0,L,...v),span=(hi-lo)*1.12||1,y=x=>((x-lo)/span*100).toFixed(1);
+  return `${who?`<div class="chart-who">${who}</div>`:''}<div class="chart" role="img" aria-label="Last ${v.length} games, oldest first: ${v.join(', ')}. Line ${L}.">
+    ${v.map(x=>`<span><span class="cb ${x>=L?'ok':'no'}" style="bottom:${y(Math.min(0,x))}%;height:${Math.max(1.5,Math.abs(x)/span*100).toFixed(1)}%"></span><i class="num" style="bottom:${y(Math.max(0,x))}%">${n1x(x)}</i></span>`).join('')}
+    ${lo<0?`<s style="bottom:${y(0)}%"></s>`:''}<b style="bottom:${y(L)}%"><em class="num">${L}</em></b></div><div class="chart-cap"><span>${v.length} games ago</span><span>latest</span></div>`}
+function deepLeg(r){const f=facts(r),L=r.line,u=unit(r),fl=flags(r),g=r.kind==='game',p=phat(r);
+  const gap=Math.round((p-r.ask)*100),a2=r.an2;
+  const vsLabel=r.is_team?`Against ${esc(r.opp)} this season`:`Against ${esc(r.opp)}, last 3 seasons`;
+  return `<li class="deep"><div class="dh"><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(g?r.desc:r.name)}</span></div>
+      <div class="sub">${g?`${esc(r.tab)}, ${esc(r.team)} vs ${esc(r.opp)}`:`${L}+ ${esc(u)}, ${esc(r.team)} vs ${esc(r.opp)}`}, ${esc(r.league)}</div></div>
+      <a class="c num" href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" title="Open on Kalshi">YES ${cents(r.ask)}¢</a></div>
+    ${chart(r.an,L,a2?`${esc(r.team)}'s games, ${esc(u)}`:g?`${esc(r.team)}'s ${esc(u)}, last ${f.v.length} games`:'')}
+    ${a2?chart(a2,L,`${esc(a2.team)}'s games, ${esc(u)}`):''}
+    <dl class="facts num">
+      <dt>${g?'Current run':'Streak'}</dt><dd>${r.streak?`${r.streak} game${r.streak===1?'':'s'} in a row at ${L}+ ${esc(u)}`:`Missed ${L}+ last game`}</dd>
+      ${a2&&a2.n?`<dt>${esc(a2.team)}'s games</dt><dd>${a2.hits} of ${a2.n} reached ${L}+ (${pct(a2.hits/a2.n)})</dd>`:''}
+      ${f.n?`<dt>${a2?esc(r.team)+"'s games":'This season'}</dt><dd>${f.hits} of ${f.n} games (${pct(f.rate)})</dd>`:''}
+      ${f.avg!=null?`<dt>Last ${f.v.length} average</dt><dd>${n1x(+f.avg.toFixed(1))}, ${f.avg>=L?n1x(+(f.avg-L).toFixed(1))+' above':n1x(+(L-f.avg).toFixed(1))+' below'} the line</dd>`:''}
+      ${f.low!=null&&r.streak>1?`<dt>Closest call</dt><dd>${n1x(f.low)} during the streak, ${f.low-L===0?'right on the line':n1x(+(f.low-L).toFixed(1))+' over'}</dd>`:''}
+      ${f.vs&&f.vs[1]?`<dt>${vsLabel}</dt><dd>${f.vs[0]} of ${f.vs[1]} games</dd>`:''}
+      <dt>Kalshi's price</dt><dd>${cents(r.ask)}¢, so the market gives it about ${pct(r.ask)}</dd>
+      <dt>History vs price</dt><dd>Season record says about ${pct(p)}${a2?' (both teams averaged)':''}, ${gap>0?`${gap} points above the price`:gap<0?`${-gap} points below the price`:'the same as the price'}</dd>
+    </dl>
+    ${fl.length?`<ul class="flags">${fl.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</li>`}
+function deepParlay(p){const legs=p.legs;
+  const games={};legs.forEach(r=>{const k=[r.league,...[r.team,r.opp].sort()].join('|');(games[k]=games[k]||[]).push(r)});
+  const same=Object.values(games).filter(g=>g.length>1);
+  const kinds=[...new Set(legs.map(r=>r.kind==='game'?r.tab.toLowerCase():r.is_team?'team streak':'player streak'))];
+  return `<div class="why"><h4>Why this mix</h4><ul>
+    <li>The ladder scores every ${esc(S.sport.toLowerCase())} market it has a season record for: player and team streaks, winners, spreads, game totals and team totals, priced 42¢ to 97¢ with at least 8 games of history. Each gets a chance from its record this season (two made-up games, one hit and one miss, are mixed in so short records don't look perfect). It then keeps the mix paying 2.00× to 2.40×, one leg per player or game, where that chance beats Kalshi's price by the most.</li>
+    <li>This mix uses ${kinds.join(', ')}.</li>
+    <li class="num">Kalshi prices the parlay at ${(p.price*100).toFixed(1)}¢, a ${pct(p.price)} chance that every leg hits. Season records multiplied together give ${pct(p.prob)}. ${p.prob>p.price?'That gap is the case for the pick, but past games don’t decide future ones, and legs are treated as if they don’t affect each other.':'The price already reflects past results.'}</li>
+    ${same.length?same.map(g=>`<li>${g.map(r=>esc(r.desc||nm(r))).join(' and ')} come from the same game, so their results can move together.</li>`).join(''):'<li>No two legs share a game, so one bad game can sink only one leg.</li>'}
+    <li>Not checked here: injuries, rest days, lineups, travel and weather. Look at the news before you lock it in.</li></ul></div>`}
+// Per-sport ladder pool and pick.
+const SPORTS=['Basketball','Hockey','Football','Soccer'];
+const sportOf=l=>l==='NBA'?'Basketball':l==='NHL'?'Hockey':l==='NFL'?'Football':'Soccer';
+function phat(r){const f=a=>(a.hits+1)/(a.n+2),p=f(r.an||{hits:0,n:0});return r.an2?(p+f(r.an2))/2:p}
+function ladderPool(sp){return D.rows.filter(r=>(r.kind==='form'||r.kind==='game')&&sportOf(r.league)===sp&&r.ask>=0.3&&r.ask<=0.97&&r.an&&r.an.n>=8&&(!r.an2||r.an2.n>=8))}
+const entity=r=>r.kind==='game'||r.is_team?'g:'+r.league+'|'+[r.team,r.opp].sort().join('|'):'p:'+r.name;
+function ladderPick(sp){
+  const T=2,hi=2.4,per={},c=[];
+  // legs under 1/2.4 (about 42 cents) overshoot on their own; keep the best-value 30 others, at most 2 per player or game
+  for(const x of ladderPool(sp).map(r=>({r,p:phat(r)})).filter(x=>x.p>=0.6&&x.p>x.r.ask&&x.r.ask>=1/hi)
+      .sort((x,y)=>(Math.log(y.p)-Math.log(y.r.ask))-(Math.log(x.p)-Math.log(x.r.ask)))){
+    const e=entity(x.r);if((per[e]=(per[e]||0)+1)>2)continue;c.push(x);if(c.length>=30)break}
+  let best=null,nodes=0;
+  (function dfs(start,legs,prod,score,used){
+    if(++nodes>300000)return;
+    const pay=1/prod;
+    if(legs.length>=2&&pay>=T){if(!best||score>best.score+1e-9||(Math.abs(score-best.score)<1e-9&&legs.length<best.legs.length))best={legs:legs.map(x=>x.r),pay,price:prod,score,prob:Math.exp(score)};return}
+    if(legs.length>=6)return;
+    for(let i=start;i<c.length;i++){const x=c[i],e=entity(x.r);if(used.has(e)||1/(prod*x.r.ask)>hi)continue;
+      used.add(e);dfs(i+1,[...legs,x],prod*x.r.ask,score+Math.log(x.p),used);used.delete(e)}
+  })(0,[],1,0,new Set());
+  if(best)best.min=Math.min(...best.legs.map(r=>r.streak));
+  return best}
+const lowerAsk=s=>s.replace('’',"'");
+
+// Ladder challenge: one ~2x parlay a day, the payout rolled into the next rung, for as long as it keeps hitting.
+// A miss starts a new run from the starting stake. Saved in this browser; results are marked by hand.
+const LKEY='streaks-ladder',TODAY=D.iso||D.today,AHEAD=5;
+function ladderState(){let L;try{L=JSON.parse(localStorage.getItem(LKEY+'-'+S.sport)||'null')}catch(e){}
+  return L&&Array.isArray(L.steps)?L:{start:10,steps:[]}}
+function saveLadder(L){try{localStorage.setItem(LKEY+'-'+S.sport,JSON.stringify(L))}catch(e){}}
+function ladderMath(L){const start=+L.start||10,steps=L.steps;
+  let cut=-1;steps.forEach((st,i)=>{if(st.result==='lost')cut=i});
+  const run=steps.slice(cut+1),last=steps[steps.length-1];
+  let bank=start;for(const st of run)if(st.result==='won')bank=st.stake*st.pay;
+  let best=0,cur=0;for(const st of steps){if(st.result==='won'){cur++;best=Math.max(best,cur)}else if(st.result==='lost')cur=0}
+  const runs=steps.filter(st=>st.result==='lost').length+1;
+  let lostRung=0;if(last&&last.result==='lost'){lostRung=1;for(let i=steps.length-2;i>=0&&steps[i].result==='won';i--)lostRung++}
+  return {start,run,bank,last,runs,best,won:run.filter(st=>st.result==='won').length,pending:last&&!last.result?last:null,lostRung}}
+const snap=r=>({desc:r.desc,tab:r.tab,an2:r.an2,day:r.day,ticker:r.ticker,kind:r.kind,name:r.name,line:r.line,label:r.label,team:r.team,opp:r.opp,league:r.league,streak:r.streak,ask:r.ask,logo:r.logo,is_team:r.is_team,an:r.an});
+function drawLadder(){
+  const L=ladderState(),M=ladderMath(L);
+  const rung=M.pending?M.run.length:M.run.length+1;
+  $('count').innerHTML=`<span>Run ${M.runs}, rung ${rung}</span><span class="num">Bankroll ${money(M.bank)}${M.best?`, best run ${M.best} rung${M.best===1?'':'s'}`:''}</span>`;
+  $('list').className='ladder';
+  const cells=M.run.map((st,i)=>`<li class="rung ${st.result==='won'?'won':'cur'}"><b class="num">${i+1}</b><small class="num">${st.result==='won'?money(st.stake*st.pay):'today'}</small></li>`);
+  let proj=M.pending?M.pending.stake*M.pending.pay:M.bank;
+  for(let k=0;k<AHEAD;k++){if(k||!M.pending)proj*=2;else proj=proj*2;}
+  proj=M.pending?M.pending.stake*M.pending.pay:M.bank;
+  for(let k=M.run.length+1;k<=M.run.length+AHEAD;k++){proj*=2;cells.push(`<li class="rung${!M.pending&&k===M.run.length+1?' cur':''}"><b class="num">${k}</b><small class="num">${money(proj)}</small></li>`)}
+  let html=`<ol class="rungs" aria-label="This run's rungs, then the next ${AHEAD} at 2× each">${cells.join('')}</ol>`;
+  let pick=null;
+  if(M.pending){const st=M.pending;
+    html+=`<section class="lad"><h3>Rung ${rung} is locked in for ${esc(st.dayLabel||st.date)}</h3>
+      <p class="num">${money(st.stake)} on ${st.legs.length} legs at ${(st.price*100).toFixed(1)}¢ pays about <b>${money(st.stake*st.pay)}</b> (${st.pay.toFixed(2)}×) if every leg hits.</p>
+      <div class="slip-acts"><button type="button" class="btn go" id="lwon">Every leg hit</button><button type="button" class="btn" id="llost">A leg missed</button>
+      <button type="button" class="btn" id="lslip">Load into slip</button><button type="button" class="btn quiet" id="lundo">Undo lock-in</button></div>
+      ${deepParlay(st)}<ol class="deeps">${st.legs.map(deepLeg).join('')}</ol>
+      <p class="lf">Once the games are over, check each leg on Kalshi and mark the result.</p></section>`;
+  } else if(M.last&&M.last.date===TODAY){
+    html+=`<section class="lad"><h3>${M.last.result==='won'?`Rung ${M.run.length} hit. Bankroll ${money(M.bank)}.`:`Rung ${M.lostRung} missed. Run ${M.runs-1} ended after ${M.lostRung-1} rung${M.lostRung===2?'':'s'} hit.`}</h3>
+      <p class="lf">${M.last.result==='won'?'Rung '+(M.run.length+1)+' opens tomorrow with tomorrow’s streaks.':'Run '+M.runs+' starts tomorrow at rung 1 with '+money(M.start)+'.'}</p></section>`;
+  } else {
+    pick=ladderPick(S.sport);
+    const stake=M.won?M.bank:M.start;
+    html+=`<section class="lad"><h3>Today's pick for rung ${rung}</h3>`+(pick?`
+      <p class="num"><b>${(pick.price*100).toFixed(1)}¢, pays ${pick.pay.toFixed(2)}×</b>. ${pick.legs.length} legs. Season records put it at ${pct(pick.prob)}, Kalshi at ${pct(pick.price)}.</p>
+      <div class="slip-acts">${M.won?`<span class="num">Stake: your bankroll, ${money(stake)}</span>`:`<label class="aim">Starting stake $<input type="number" id="lstake" min="1" step="1" inputmode="decimal" value="${M.start}" aria-label="Starting stake in dollars"></label>`}
+        <span class="num">pays about <b id="lret">${money(stake*pick.pay)}</b></span></div>
+      <div class="slip-acts"><button type="button" class="btn go" id="llock">Lock in rung ${rung}</button><button type="button" class="btn" id="lslip">Load into slip</button></div>
+      ${deepParlay(pick)}<ol class="deeps">${pick.legs.map(deepLeg).join('')}</ol>
+      <p class="lf">Each rung is about a coin flip at Kalshi's prices, and the chance of ${rung+9} rungs in a row is about 1 in ${Math.round(Math.pow(pick.pay,10)).toLocaleString()} from here, before fees. Only stake what you're fine losing.</p>`
+      :`<p class="lf">No ${esc(S.sport.toLowerCase())} mix with a season record better than Kalshi's price pays between 2× and 2.4× today. Check back after the next update.</p>`)+`</section>`;
+  }
+  if(L.steps.length){let run=1,k=0;const items=L.steps.map(st=>{k++;const line=`<li class="num"><b>Run ${run}, rung ${k}</b>, ${esc(st.dayLabel||st.date)}: ${money(st.stake)} at ${st.pay.toFixed(2)}×, ${st.result==='won'?'hit':st.result==='lost'?'missed':'waiting'}<br><span class="sub">${st.legs.map(r=>r.desc?esc(r.desc):esc(nm(r))+' '+r.line+'+ '+esc(lab(r.label))).join(', ')}</span></li>`;if(st.result==='lost'){run++;k=0}return line});
+    html+=`<details class="lad"><summary>Every rung so far (${L.steps.length})</summary><ol class="hist">${items.reverse().join('')}</ol></details>`}
+  $('list').innerHTML=html;
+  const redraw=()=>drawLadder(),on=(id,fn)=>{const el=$(id);if(el)el.onclick=fn};
+  on('lwon',()=>{M.pending.result='won';saveLadder(L);redraw()});
+  on('llost',()=>{if(confirm('Mark this rung as missed? This run ends and the next one starts from your starting stake.')){M.pending.result='lost';saveLadder(L);redraw()}});
+  on('lundo',()=>{L.steps.pop();saveLadder(L);redraw()});
+  on('lslip',()=>{const legs=(M.pending?M.pending.legs:pick.legs).map(l=>BYKEY.get(l.kind+'|'+l.ticker)).filter(Boolean);
+    SLIP=legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=false;store();syncRows();drawSlip()});
+  if($('lstake'))$('lstake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){L.start=v;saveLadder(L);$('lret').textContent=money(v*pick.pay)}};
+  on('llock',()=>{L.steps.push({date:TODAY,dayLabel:D.today,stake:M.won?M.bank:M.start,legs:pick.legs.map(snap),price:pick.price,pay:pick.pay,min:pick.min,result:null});saveLadder(L);redraw()});
+}
 function drawLongs(rows){
   const priced=rows.filter(r=>r.ask&&r.ask<1).length;
   const aim=parseFloat(AIM),targets=[...LONG_TARGETS];
@@ -858,7 +1128,7 @@ function drawLongs(rows){
   $('list').innerHTML=sugs.map(({T,s},i)=>s?`<section class="long">
     <div class="lh"><div class="x num">${fmtX(T)}</div><div class="pr num"><b>${(s.price*100).toFixed(2)}¢</b><small>pays ${s.pay.toFixed(1)}×</small></div><button type="button" class="btn go" data-s="${i}">Use this</button></div>
     <ol class="ll">${s.legs.map(r=>`<li><span class="sn num">${r.streak}</span><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
-      <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}${S.league==='All'?', '+esc(r.league):''}</div></div><span class="c num">${cents(r.ask)}¢</span></li>`).join('')}</ol>
+      <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}${S.league==='All'?', '+esc(r.league):''}</div><div class="sub why1">${reason(r)}</div></div><span class="c num">${cents(r.ask)}¢</span></li>`).join('')}</ol>
     <p class="lf">${s.legs.length} legs, shortest streak ${s.min} games. At these prices Kalshi puts the chance that every leg hits at about 1 in ${Math.round(s.pay)}.</p></section>`
     :`<section class="long none"><div class="lh"><div class="x num">${fmtX(T)}</div><p>No mix of up to 10 of these streaks pays between ${fmtX(T)} and ${fmtX(+(T*1.25).toFixed(1))}.</p></div></section>`).join('');
   $('list').querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{SLIP=sugs[+b.dataset.s].s.legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=true;store();syncRows();drawSlip()});
@@ -890,11 +1160,11 @@ function drawGames(){
     :`<div class="empty">${S.q?`No games match “${esc(S.q)}”.`:'No games in this window.'}</div>`;
 }
 $('q').value=S.q; $('sort').value=S.sort;
-addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab:'',q:'',sort:'streak'},Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
+addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab:'',q:'',sort:'streak',sport:''},Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; you mark each rung as hit or missed, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent; injuries and lineups are not checked. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
 </script></body></html>
@@ -916,6 +1186,10 @@ def sample_page():
                              label=label, line=rnd.choice([1, 2, 5, 10, 15, 20, 25]), streak=rnd.randint(4, 14),
                              ticker=f"KXSAMPLE-26DEC13{t[0]}{o[0]}-{len(rows)}", ask=rnd.choice([0, 0.42, 0.58, 0.71, 0.86, 0.93]),
                              day="2026-12-13"))
+            r = rows[-1]
+            vals = [r["line"] + rnd.randint(0, 6) for _ in range(r["streak"])] + [max(0, r["line"] - rnd.randint(1, 4))]
+            vals += [r["line"] + rnd.randint(-3, 6) for _ in range(8)]
+            r["an"] = analysis(vals, r["line"], [r["line"] + rnd.randint(-2, 5) for _ in range(rnd.randint(0, 6))])
     games = []
     for league, base in (("NBA", 220), ("NHL", 6), ("EPL", 3)):
         for k in range(2):
@@ -927,6 +1201,14 @@ def sample_page():
                             total=spread(tot), over=sum(x >= base for x in tot))
             games.append(dict(league=league, date=f"2026-12-14T0{k}:00:00Z", teams=[side(t), side(o)], proj=float(base),
                               line=base if k == 0 else None, ask=0.52 if k == 0 else None, ticker=f"KXSAMPLE-{league}{k}"))
+    for i, (league, unit) in enumerate([("NBA", "points"), ("NBA", "points"), ("NHL", "goals"), ("NFL", "points"),
+                                         ("EPL", "goals"), ("NHL", "goals"), ("NFL", "points"), ("EPL", "goals")]):
+        t, o = rnd.sample(teams, 2)
+        need = rnd.choice([1, 3, 5]) if unit == "points" else 1
+        vals = [need + rnd.randint(-4, 9) for _ in range(14)]
+        rows.append(dict(kind="game", league=league, tab="Spread", name=t[1], team=t[0], opp=o[0], logo="", label="win margin",
+                         line=need, streak=streak(vals, need), ticker=f"KXSAMPLESPREAD-{i}", ask=rnd.choice([0.55, 0.62, 0.7, 0.78]),
+                         is_team=True, day="2026-12-13", desc=f"{t[1]} to win by {need}+ {unit}", an=analysis(vals, need, vals[:2])))
     rows.sort(key=lambda r: (-r["streak"], -r["line"]))
     return render(rows, games, datetime(2026, 12, 13), "Dec 13, 10:00 AM ET", sample=True)
 
@@ -950,6 +1232,7 @@ def selftest():
     assert over_line({"floor_strike": 248.5, "ticker": "X-249"}) == 249 and over_line({"ticker": "X-MUN6"}) == 6
     assert score({"score": {"value": 3.0}}) == 3 and score({"score": "101"}) == 101 and score({}) is None
     assert spread([1, 3, 2]) == dict(avg=2.0, min=1, max=3)
+    assert analysis([30, None, 25.0, 31.5], 26, [27, 20]) == dict(vals=[30, 25, 31.5], hits=2, n=3, vs=[1, 2])
     import os, tempfile
     with tempfile.NamedTemporaryFile() as f:
         page, day = Path(f.name), datetime(2026, 11, 14)
@@ -995,7 +1278,7 @@ def write(out=OUT):
     tmp = out.with_suffix(".tmp")
     tmp.write_text(render(rows, games, now.date(), now.strftime("%b %-d, %-I:%M %p ET")))
     tmp.replace(out)  # swap in whole, so a reader never sees a half-written page
-    return len(rows)
+    return sum(r["kind"] != "game" for r in rows)
 
 
 def main():
