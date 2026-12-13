@@ -432,8 +432,17 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .tools input{flex:1}.tools input::placeholder{color:var(--faint)}
 
 /* Quick parlay */
-.qp{margin-top:14px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:14px;color:var(--mut)}
-.qp select{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:3px 6px;font-size:14px;color:var(--ink)}
+.qp{margin-top:16px}
+.qp h2{font:600 15px/1.3 var(--body);margin:0 0 2px}
+.qp .hint{color:var(--mut);font-size:13px;margin:0 0 8px}
+.sug{display:grid;grid-template-columns:64px minmax(0,1fr) auto auto;gap:4px 16px;align-items:center;background:#fff;padding:10px 14px 10px 12px;margin-bottom:3px}
+.qp .sug:first-of-type{border-radius:6px 6px 0 0}.qp .sug:last-of-type{border-radius:0 0 6px 6px}
+.sug .x{font:800 32px/1 var(--disp);text-align:center}
+.sug .lg{font-size:14px;min-width:0}
+.sug .lg span{white-space:nowrap}
+.sug .lg small{display:block;color:var(--mut);font-size:12.5px;margin-top:2px}
+.sug .pr{text-align:right;white-space:nowrap}.sug .pr b{display:block;font-size:16px}.sug .pr small{color:var(--mut);font-size:12px}
+.sug.none .lg{color:var(--mut)}
 .btn{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:6px 11px;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;color:var(--ink)}
 .btn:hover{border-color:var(--ink)}
 .btn.go{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -535,6 +544,8 @@ body.has-slip .wrap{padding-bottom:110px}
   .main{grid-area:main;min-width:0}.price{grid-area:price;align-self:start}.marks{grid-area:marks}.acts{grid-area:acts;margin-right:-6px}
   .who{font-size:15px}
   .acts .cp{display:none}
+  .sug{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"x lg pr" "x lg go";padding:10px}
+  .sug .x{grid-area:x;font-size:26px;align-self:start}.sug .lg{grid-area:lg}.sug .pr{grid-area:pr}.sug .btn{grid-area:go;justify-self:end}
   .slip-bar .t{font-size:19px}
   .prop{white-space:normal}.prop span{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .side{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"nm over" "rg rg"}
@@ -653,14 +664,37 @@ function drawSlip(){
   $('scopy').onclick=e=>{copy(tickers.join(' '));e.target.textContent='Copied';setTimeout(()=>e.target.textContent=`Copy ${n} ticker${n===1?'':'s'}`,1400)};
   $('sclear').onclick=()=>{SLIP=[];DROPPED=0;slipOpen=false;store();syncRows();drawSlip()};
 }
+// Suggested parlays: for each target payout, the mix of streaks shown (2 to 6 legs, one per player)
+// that pays between the target and 20% above it, preferring the strongest weakest leg, then fewer legs, then the closest payout.
+const TARGETS=[1.5,2,3],MAX_SUG_LEGS=6,CANDS=20;
+function suggest(rows,T){
+  const seen=new Set(),c=[];
+  for(const r of [...rows].sort(SORTS.streak)){if(!r.ask||r.ask>=1||seen.has(r.name))continue;seen.add(r.name);c.push(r);if(c.length>=CANDS)break}
+  let best=null;const hi=T*1.2;
+  const better=(a,b)=>!b||a.min>b.min||(a.min===b.min&&(a.legs.length<b.legs.length||(a.legs.length===b.legs.length&&Math.abs(a.pay-T)<Math.abs(b.pay-T))));
+  (function dfs(start,legs,prod,min){
+    const pay=1/prod;
+    if(legs.length>=2&&pay>=T){const cand={legs,pay,min,price:prod};if(better(cand,best))best=cand;return}
+    if(legs.length>=MAX_SUG_LEGS)return;
+    for(let i=start;i<c.length;i++){const r=c[i],m=Math.min(min,r.streak);
+      if(best&&m<best.min)break; // sorted by streak, so later legs only lower the weakest leg
+      if(1/(prod*r.ask)>hi)continue;
+      dfs(i+1,[...legs,r],prod*r.ask,m)}
+  })(0,[],1,Infinity);
+  return best}
+const fmtX=t=>String(t).replace(/[.]0$/,'')+'×';
 function quick(rows){
-  const el=$('qp'),picks=[],seen=new Set();
-  for(const r of [...rows].sort(SORTS.streak)){if(picks.length>=S.qpN)break;if(!r.ask||seen.has(r.name))continue;seen.add(r.name);picks.push(r)}
-  if(picks.length<2){el.innerHTML='';return}
-  const pick=`<select id="qpn" aria-label="Number of legs">${[2,3,4,5,6].filter(n=>n<=Math.max(2,rows.filter(r=>r.ask).length)).map(n=>`<option${n===S.qpN?' selected':''}>${n}</option>`).join('')}</select>`;
-  el.innerHTML=`<span>Pick legs with <b style="color:var(--ink)">Add</b>, or start from the</span>${pick}<span>longest streaks here.</span><button type="button" class="btn" id="qpgo">${SLIP.length?'Replace slip with these':'Add them to the slip'}</button>`;
-  $('qpn').onchange=e=>{S.qpN=+e.target.value;quick(rows)};
-  $('qpgo').onclick=()=>{SLIP=picks.slice(0,MAX_LEGS);DROPPED=0;slipOpen=true;store();syncRows();drawSlip();quick(rows)};
+  const el=$('qp');
+  if(rows.filter(r=>r.ask).length<1){el.innerHTML='';return}
+  const sugs=TARGETS.map(T=>({T,s:suggest(rows,T)}));
+  el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below. Tap <b>Add</b> on any streak to build your own.</p>`+
+    sugs.map(({T,s},i)=>s?`<div class="sug"><div class="x num">${fmtX(T)}</div>
+      <div class="lg">${s.legs.map(r=>`<span>${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}</span>`).join(', ')}
+        <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}</small></div>
+      <div class="pr num"><b>${(s.price*100).toFixed(1)}¢</b><small>pays ${s.pay.toFixed(2)}×</small></div>
+      <button type="button" class="btn" data-s="${i}">Use this</button></div>`
+      :`<div class="sug none"><div class="x num">${fmtX(T)}</div><div class="lg">No mix of these streaks pays between ${fmtX(T)} and ${fmtX(+(T*1.2).toFixed(1))}.</div></div>`).join('');
+  el.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{SLIP=sugs[+b.dataset.s].s.legs.slice();DROPPED=0;slipOpen=true;store();syncRows();drawSlip()});
 }
 const SORTS={streak:(a,b)=>b.streak-a.streak||b.line-a.line,line:(a,b)=>b.line-a.line||b.streak-a.streak,
   cheap:(a,b)=>(a.ask||9)-(b.ask||9)||b.streak-a.streak,dear:(a,b)=>(b.ask||0)-(a.ask||0)||b.streak-a.streak};
