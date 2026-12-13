@@ -12,6 +12,8 @@ python3 streaks.py --sample    # write sample.html with made-up data to test the
 
 Suggested parlays near 1.5×, 2×, 3× and 5× sit above the list, built from the streaks on screen: 2 to 6 legs, one per player, paying up to 20% over the target, with the longest shortest-streak preferred. The **Longshots** tab does the same for 10×, 20×, 50×, 100× or any target you type, with up to 10 legs: it starts from the longest streaks and lets shorter ones in only as far as the target needs. The **Ladder** tab runs one challenge per sport (basketball, hockey, football, soccer): a parlay paying about 2× each day, with the payout rolled into the next rung until one misses, then a new run from your stake. Its picks mix player and team streaks with winners, spreads, game totals and team totals, choosing the mix where this season's record beats Kalshi's price by the most, and every leg shows its last 10 games, season hit rate, record against the opponent and risk flags. You mark each rung hit or missed; it is saved in your browser. Tap **Use this** to load one, or **Add** on any streak to build your own. The slip at the bottom shows the combined YES price and what a stake would pay, warns when the same player appears twice, and copies the tickers. It is saved in your browser until you clear it.
 
+First-time visitors get a 7-step tour of the page; **New here? Take the 1-minute tour** under the title replays it.
+
 To rebuild the live page now, open the Actions tab, pick **Streaks page** and click **Run workflow**.
 
 Streaks show past results against Kalshi lines. They are not predictions or betting advice.

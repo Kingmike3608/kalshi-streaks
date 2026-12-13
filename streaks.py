@@ -730,6 +730,20 @@ body.has-slip .wrap{padding-bottom:110px}
 .legend .s{width:18px;height:9px;background:#c9d3dc}.legend .a{width:2px;height:12px;background:var(--ink)}.legend .l{width:2px;height:12px;background:var(--red)}
 
 .foot{color:var(--mut);font-size:13px;margin-top:28px}
+.tourlink{all:unset;cursor:pointer;margin-top:10px;display:inline-block;font-size:13.5px;font-weight:600;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.tourlink:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.tour{position:fixed;inset:0;z-index:50}
+.tour .spot{position:fixed;border-radius:6px;box-shadow:0 0 0 200vmax rgba(26,43,60,.62);pointer-events:none}
+.tour .spot.none{left:50%;top:40%;width:0;height:0}
+.tcard{position:fixed;width:min(380px,calc(100vw - 24px));background:#fff;border-radius:8px;padding:16px 18px 14px;box-shadow:0 12px 40px rgba(26,43,60,.35)}
+.tcard:focus{outline:none}
+.tstep{margin:0;color:var(--mut);font-size:12.5px}
+.tcard h2{font:800 30px/1 var(--disp);margin:6px 0 8px}
+.tcard p#tourB{margin:0;font-size:14.5px;line-height:1.5}
+.tacts{display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:8px}
+.tacts .quiet{padding-left:0}
+@media (prefers-reduced-motion:no-preference){.tour .spot{transition:left .25s,top .25s,width .25s,height .25s}}
+@media (max-width:640px){.tcard{left:12px!important;right:12px;bottom:12px;top:auto!important;width:auto}}
 .foot summary{cursor:pointer;color:var(--ink);font-weight:600}
 .foot p{margin:10px 0 0;max-width:72ch}
 @media (prefers-reduced-motion:no-preference){button{transition:background-color .12s,color .12s}}
@@ -760,6 +774,7 @@ body.has-slip .wrap{padding-bottom:110px}
   <h1 id="title">Streaks</h1>
   <p class="kick" id="kick"></p>
   <div class="stamp" id="stamp"></div>
+  <button type="button" class="tourlink" id="tourgo">New here? Take the 1-minute tour</button>
 </header>
 <div class="bar">
   <div class="views" id="kind" role="group" aria-label="View"></div>
@@ -779,6 +794,11 @@ body.has-slip .wrap{padding-bottom:110px}
 <details class="foot"><summary>How this page works</summary><p id="foot"></p></details>
 </div>
 <aside class="slip" id="slip" aria-label="Parlay slip" hidden></aside>
+<div class="tour" id="tour" hidden role="dialog" aria-modal="true" aria-labelledby="tourT" aria-describedby="tourB">
+  <div class="spot" id="spot"></div>
+  <div class="tcard" id="tcard" tabindex="-1"><p class="tstep num" id="tstep"></p><h2 id="tourT"></h2><p id="tourB"></p>
+    <div class="tacts"><button type="button" class="btn quiet" id="tskip">Skip tour</button><span><button type="button" class="btn" id="tback">Back</button> <button type="button" class="btn go" id="tnext">Next</button></span></div></div>
+</div>
 <script>
 const D=__DATA__;
 const $=id=>document.getElementById(id);
@@ -1167,6 +1187,49 @@ $('sort').onchange=e=>{S.sort=e.target.value;draw()};
 $('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; you mark each rung as hit or missed, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent; injuries and lineups are not checked. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
+// First-visit tour: points at real parts of the page, one step at a time. Seen once per browser; the link replays it.
+const TOUR=[
+  {t:'Welcome to 100% Streaks',b:'This page checks Kalshi player and team lines for upcoming games against real results, and lists the ones that have hit in every recent game. It rebuilds every hour.'},
+  {el:()=>document.querySelector('.row'),t:'Reading a row',b:'The big number is how many games in a row the line has hit, drawn again as tally marks. On the right is Kalshi\u2019s YES price and what it pays. Add puts it in your parlay slip at the bottom of the page; the arrow opens it on Kalshi.'},
+  {el:()=>$('kind'),t:'Five views',b:'Recent form counts this season. Head to head counts games against today\u2019s opponent. Games compares each team\u2019s scoring with Kalshi\u2019s total. Longshots builds parlays paying 10\u00d7 and up. Ladder is a daily 2\u00d7 challenge.'},
+  {el:()=>$('tabs'),t:'Narrow it down',b:'Pick a league, then a stat, or search for a player or team. You can sort by streak length, line or price.'},
+  {el:()=>{const q=$('qp');return q&&!q.hidden&&q.innerHTML?q:null},t:'Ready-made parlays',b:'Suggested parlays near 1.5\u00d7, 2\u00d7, 3\u00d7 and 5\u00d7 are built from the streaks on screen. Tap Why to see the reasons, or Use this to load one into your slip.'},
+  {el:()=>$('kind').children[4],t:'The ladder challenge',b:'One ladder per sport. Each day it picks a parlay paying about 2\u00d7 and explains every leg: its last 10 games, its record this season and how that compares with Kalshi\u2019s price. Win, and the payout rides on the next rung.'},
+  {t:'Before you bet',b:'Streaks are past results, not predictions. Prices are before fees, and the page doesn\u2019t check injuries or lineups. You can replay this tour from the link under the title.'}];
+let TI=0,tourBack=null;
+function tourShow(i){
+  const steps=TOUR.filter(st=>!st.el||st.el());TI=Math.max(0,Math.min(i,steps.length-1));const st=steps[TI],el=st.el&&st.el();
+  $('tstep').textContent=`${TI+1} of ${steps.length}`;$('tourT').textContent=st.t;$('tourB').textContent=st.b;
+  $('tback').hidden=TI===0;$('tnext').textContent=TI===steps.length-1?'Start exploring':'Next';
+  const spot=$('spot'),card=$('tcard');
+  if(el){el.scrollIntoView({block:'center',behavior:'instant'});const pad=6,bar=document.querySelector('.bar');
+    let lim=innerHeight;
+    if(innerWidth<=640){ // the card sits at the bottom on phones: fit the target into the space above it
+      lim=innerHeight-12-card.offsetHeight-14;
+      if(!bar.contains(el)){const top=bar.getBoundingClientRect().bottom+pad+4,r0=el.getBoundingClientRect();
+        const want=r0.height<=lim-pad-top?lim-pad-r0.height:top;document.documentElement.scrollTop+=r0.top-want}}
+    const r=el.getBoundingClientRect(),bottom=Math.min(r.bottom+pad,lim);
+    spot.className='spot';Object.assign(spot.style,{left:r.left-pad+'px',top:Math.max(0,r.top-pad)+'px',width:r.width+pad*2+'px',height:Math.max(0,bottom-Math.max(0,r.top-pad))+'px'});
+    const below=r.bottom+pad+14,ch=card.offsetHeight||220;
+    card.style.top=(below+ch<innerHeight?below:Math.max(12,r.top-pad-14-ch))+'px';
+    card.style.left=Math.max(12,Math.min(r.left,innerWidth-card.offsetWidth-12))+'px';
+  }else{spot.className='spot none';spot.removeAttribute('style');
+    card.style.top=Math.max(12,(innerHeight-(card.offsetHeight||220))/2)+'px';card.style.left=Math.max(12,(innerWidth-card.offsetWidth)/2)+'px'}
+  card.focus()}
+function tourOpen(){tourBack=document.activeElement;$('tour').hidden=false;document.body.style.overflow='hidden';tourShow(0);requestAnimationFrame(()=>tourShow(0))}
+function tourClose(){$('tour').hidden=true;document.body.style.overflow='';try{localStorage.setItem('streaks-tour-seen','1')}catch(e){}
+  if(tourBack&&tourBack.focus)tourBack.focus()}
+$('tourgo').onclick=tourOpen;
+$('tnext').onclick=()=>{const n=TOUR.filter(st=>!st.el||st.el()).length;TI>=n-1?tourClose():tourShow(TI+1)};
+$('tback').onclick=()=>tourShow(TI-1);
+$('tskip').onclick=tourClose;
+addEventListener('keydown',e=>{if($('tour').hidden)return;
+  if(e.key==='Escape')tourClose();else if(e.key==='ArrowRight')$('tnext').click();else if(e.key==='ArrowLeft'&&TI>0)tourShow(TI-1);
+  else if(e.key==='Tab'){const f=[...$('tcard').querySelectorAll('button:not([hidden])')];const i=f.indexOf(document.activeElement);
+    if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus()}}});
+addEventListener('resize',()=>{if(!$('tour').hidden)tourShow(TI)});
+let seen=false;try{seen=!!localStorage.getItem('streaks-tour-seen')}catch(e){}
+if(!seen&&!D.sample)setTimeout(tourOpen,400);
 </script></body></html>
 """
 
