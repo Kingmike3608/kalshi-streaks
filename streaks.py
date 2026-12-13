@@ -1,4 +1,5 @@
-"""Daily 100% streaks page for Kalshi lines (NBA, NHL, NFL, EPL, La Liga, Ligue 1, MLS).
+"""Daily 100% streaks page for Kalshi lines (NBA, NHL, NFL, EPL, La Liga, Ligue 1, MLS, plus the
+club and international soccer competitions in CUPS and INTL while Kalshi has games open for them).
 
 Takes every open Kalshi player-prop market for today's games (the next 7 days for the NFL),
 checks each player's ESPN game log, and keeps the highest Kalshi line the player has hit
@@ -18,7 +19,9 @@ import re
 import sys
 import time
 import unicodedata
+import urllib.error
 import urllib.request
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -65,6 +68,32 @@ LEAGUES = {
     "Ligue 1": dict(path="soccer/fra.1", code="LIGUE1", days=14, min_games=4, soccer=True, series={}),
     "MLS": dict(path="soccer/usa.1", code="MLS", days=14, min_games=4, soccer=True, series={}),
 }
+# Club and international competitions. A team's form there merges these games with its home league
+# (clubs) or every national-team competition (INTL_PATHS). Skipped while Kalshi has no open games for them.
+CUPS = {
+    "Champions League": ("uefa.champions", "UCL"), "Europa League": ("uefa.europa", "UEL"),
+    "Conference League": ("uefa.europa.conf", "UECL"), "UEFA Super Cup": ("uefa.super_cup", "UEFASC"),
+    "FA Cup": ("eng.fa", "FACUP"), "Carabao Cup": ("eng.league_cup", "EFLCUP"),
+    "Copa del Rey": ("esp.copa_del_rey", "COPADELREY"), "Supercopa": ("esp.super_cup", "ESPSUPERCUP"),
+    "Coppa Italia": ("ita.coppa_italia", "COPPAITALIA"), "Supercoppa": ("ita.super_cup", "ITASUPERCUP"),
+    "DFB-Pokal": ("ger.dfb_pokal", "DFBPOKAL"), "Coupe de France": ("fra.coupe_de_france", "COUPEDEFRANCE"),
+    "Taça de Portugal": ("por.taca.portugal", "TACAPORT"), "Libertadores": ("conmebol.libertadores", "CONMEBOLLIB"),
+    "Sudamericana": ("conmebol.sudamericana", "CONMEBOLSUD"), "CONCACAF Champions Cup": ("concacaf.champions", "CONCACAFCCUP"),
+    "AFC Champions League": ("afc.champions", "AFCCL"), "Club World Cup": ("fifa.cwc", "CLUBWC"),
+    "Intercontinental Cup": ("fifa.intercontinental_cup", "INTERCUP"),
+}
+INTL = {
+    "World Cup": ("fifa.world", "WC"), "Nations League": ("uefa.nations", "UEFANL"),
+    "CONCACAF Nations League": ("concacaf.nations.league", "CONCACAFNL"), "AFCON": ("caf.nations", "AFCON"),
+    "Asian Cup": ("afc.asian.cup", "AFCAC"), "Int'l Friendlies": ("fifa.friendly", "INTLFRIENDLY"),
+}
+INTL_PATHS = ("fifa.friendly", "fifa.world", "fifa.worldq.uefa", "fifa.worldq.conmebol", "fifa.worldq.concacaf",
+              "fifa.worldq.caf", "fifa.worldq.afc", "uefa.nations", "uefa.euro", "uefa.euroq", "conmebol.america",
+              "concacaf.gold", "concacaf.nations.league", "caf.nations", "afc.asian.cup")
+for _name, (_slug, _code) in CUPS.items():
+    LEAGUES[_name] = dict(path=f"soccer/{_slug}", code=_code, days=14, min_games=4, soccer=True, series={}, cup=True)
+for _name, (_slug, _code) in INTL.items():
+    LEAGUES[_name] = dict(path=f"soccer/{_slug}", code=_code, days=14, min_games=4, soccer=True, series={}, intl=True)
 NFL_TABS = ("QB", "RB", "WR", "TE")
 SOCCER_TABS = ("Team Goals", "Match Goals")
 RUN_HOURS = (10, 16)  # local (Mac clock) times the page is refreshed; a missed or failed slot is retried
@@ -72,10 +101,16 @@ INSIGHT_GAMES = 10  # the Games view summarizes each team's last 10 completed ga
 H2H_SEASONS = 3  # head-to-head looks at this season and the two before it, playoffs included
 
 
-def get(url):
+def get(url, tries=4):
     req = urllib.request.Request(url, headers={"User-Agent": "streaks/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or i == tries - 1:  # rate limited: back off and retry
+                raise
+            time.sleep(2 * (i + 1))
 
 
 def norm(name):
@@ -176,10 +211,32 @@ def team_games(path, team_id):
         them = [x for x in c["competitors"] if x["team"]["id"] != team_id]
         if me and them and score(me[0]) is not None and score(them[0]) is not None:
             s, a = score(me[0]), score(them[0])
-            out.append((e["date"], dict(scored=s, allowed=a, total=s + a, opp=them[0]["team"]["id"])))
+            out.append((e["date"], dict(scored=s, allowed=a, total=s + a, opp=them[0]["team"]["id"], id=e["id"], date=e["date"])))
     return [g for _, g in sorted(out, key=lambda x: x[0], reverse=True)]
 
 
+def merged_games(cfg, team_id):
+    """Cup or international games plus the team's other competitions, newest first, each game once."""
+    paths = [cfg["path"]]
+    if cfg.get("intl"):
+        paths += [f"soccer/{p}" for p in INTL_PATHS]
+    else:
+        try:
+            home = (get(f"{ESPN}/{cfg['path']}/teams/{team_id}").get("team", {}).get("defaultLeague") or {}).get("slug")
+            if home:
+                paths.append(f"soccer/{home}")
+        except Exception:
+            pass
+    def one(path):
+        try:
+            return team_games(path, team_id)
+        except Exception:  # national teams 404 in competitions they never play
+            return []
+    by_id = {g["id"]: g for games in ThreadPoolExecutor(6).map(one, dict.fromkeys(paths)) for g in games}
+    return sorted(by_id.values(), key=lambda g: g["date"], reverse=True)
+
+
+@lru_cache(maxsize=None)
 def kalshi_teams(code, today, days):
     """Kalshi team code -> team name, from the league's game-winner markets."""
     return {m["ticker"].rsplit("-", 1)[1]: m.get("yes_sub_title") or ""
@@ -253,6 +310,9 @@ def build(today):
 
 
 def build_league(league, cfg, today):
+    extra = cfg.get("cup") or cfg.get("intl")
+    if extra and not kalshi_teams(cfg["code"], today, cfg["days"]):
+        return [], []  # nothing to bet on, so skip the ESPN calls
     games = espn_games(cfg["path"], today, cfg["days"])
     if not games:
         return [], []
@@ -261,7 +321,7 @@ def build_league(league, cfg, today):
 
     def history(t):
         try:
-            return t["id"], team_games(cfg["path"], t["id"])
+            return t["id"], merged_games(cfg, t["id"]) if extra else team_games(cfg["path"], t["id"])
         except Exception as e:
             print(f"  no schedule for {t['name']}: {e}", file=sys.stderr)
             return t["id"], []
@@ -443,6 +503,21 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .sug .lg small{display:block;color:var(--mut);font-size:12.5px;margin-top:2px}
 .sug .pr{text-align:right;white-space:nowrap}.sug .pr b{display:block;font-size:16px}.sug .pr small{color:var(--mut);font-size:12px}
 .sug.none .lg{color:var(--mut)}
+.aim{display:inline-flex;align-items:center;gap:5px;color:var(--ink);white-space:nowrap}
+.count{flex-wrap:wrap;align-items:center}
+.aim input{width:64px;background:#fff;border:1px solid var(--rule);border-radius:4px;padding:4px 7px;font-size:14px}
+.longs{display:grid;gap:12px}
+.long{background:#fff;border-radius:6px;padding:14px 16px 12px}
+.lh{display:flex;align-items:center;gap:16px}
+.lh .x{font:800 46px/1 var(--disp);min-width:96px}
+.lh .pr{margin-left:auto;text-align:right}.lh .pr b{display:block;font-size:18px}.lh .pr small{color:var(--mut);font-size:12.5px}
+.long.none .lh p{margin:0;color:var(--mut)}
+.ll{list-style:none;margin:10px 0 0;padding:0}
+.ll li{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0;border-top:1px solid #eceff1}
+.ll .sn{font:800 24px/1 var(--disp);text-align:center;color:var(--red)}
+.ll .who{font-size:15px}.ll .sub{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ll .c{font-weight:700}
+.lf{margin:8px 0 0;color:var(--mut);font-size:13px}
 .btn{background:#fff;border:1px solid var(--rule);border-radius:4px;padding:6px 11px;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;color:var(--ink)}
 .btn:hover{border-color:var(--ink)}
 .btn.go{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -544,6 +619,9 @@ body.has-slip .wrap{padding-bottom:110px}
   .main{grid-area:main;min-width:0}.price{grid-area:price;align-self:start}.marks{grid-area:marks}.acts{grid-area:acts;margin-right:-6px}
   .who{font-size:15px}
   .acts .cp{display:none}
+  .views{gap:16px}.views button{font-size:14.5px}
+  .lh .x{font-size:36px;min-width:0}.lh{flex-wrap:wrap;gap:8px 14px}.lh .btn{order:3;width:100%}
+  .long.none .lh p{flex-basis:100%}
   .sug{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"x lg pr" "x lg go";padding:10px}
   .sug .x{grid-area:x;font-size:26px;align-self:start}.sug .lg{grid-area:lg}.sug .pr{grid-area:pr}.sug .btn{grid-area:go;justify-self:end}
   .slip-bar .t{font-size:19px}
@@ -582,7 +660,8 @@ const D=__DATA__;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const TOKEN=new URLSearchParams(location.search).get('token');
-const KINDS={form:'Recent form',h2h:'Head to head',games:'Games'};
+const KINDS={form:'Recent form',h2h:'Head to head',games:'Games',longshot:'Longshots'};
+let AIM='';
 const S=Object.assign({kind:'form',league:'All',tab:'',q:'',sort:'streak',qpN:4},
   Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
 S.qpN=+S.qpN||4;
@@ -599,7 +678,7 @@ function btns(el,items,cur,fn,count){el.innerHTML=items.map(t=>`<button type="bu
 // shortcut: the middle URL segment is Kalshi's cosmetic slug (not in the API); if links 404, open the event from Kalshi search
 function kalshiUrl(t){const p=t.toLowerCase().split('-');return `https://kalshi.com/markets/${p[0]}/${p[0]}/${p[0]}-${p[1]}`}
 const cents=a=>Math.round(a*100);
-const lab=l=>/^[A-Z0-9 ]+$/.test(l)?l:l.toLowerCase();
+const lab=l=>/^[A-Z0-9 ]+s?$/.test(l)?l:l.toLowerCase();
 const wday=d=>{const t=new Date(d+'T12:00:00');return isNaN(t)?d:t.toLocaleDateString([],{weekday:'short'})};
 function copy(text,btn){navigator.clipboard&&navigator.clipboard.writeText(text);if(btn){btn.classList.add('ok');btn.setAttribute('aria-label','Copied '+text);btn.textContent='✓';setTimeout(()=>{btn.classList.remove('ok');btn.innerHTML=ICON_COPY;btn.setAttribute('aria-label','Copy ticker '+text)},1400)}}
 // Tally marks: groups of five, the fifth struck through. Small fixed wobble so they read as hand-kept.
@@ -666,22 +745,51 @@ function drawSlip(){
 }
 // Suggested parlays: for each target payout, the mix of streaks shown (2 to 6 legs, one per player)
 // that pays between the target and 20% above it, preferring the strongest weakest leg, then fewer legs, then the closest payout.
-const TARGETS=[1.5,2,3,5],MAX_SUG_LEGS=6,CANDS=20;
-function suggest(rows,T){
+const TARGETS=[1.5,2,3,5],LONG_TARGETS=[10,20,50,100];
+function suggest(rows,T,o={}){
+  const maxLegs=o.legs||6,cands=o.cands||20,hi=T*(o.slack||1.2);
   const seen=new Set(),c=[];
-  for(const r of [...rows].sort(SORTS.streak)){if(!r.ask||r.ask>=1||seen.has(r.name))continue;seen.add(r.name);c.push(r);if(c.length>=CANDS)break}
-  let best=null;const hi=T*1.2;
+  for(const r of [...rows].sort(SORTS.streak)){if(!r.ask||r.ask>=1||seen.has(r.name))continue;seen.add(r.name);c.push(r);if(c.length>=cands)break}
+  // most[k]: the highest payout any k more legs could add (the k cheapest asks), to drop branches that can't reach T
+  const asks=c.map(r=>r.ask).sort((x,y)=>x-y),most=[1];for(let k=1;k<=maxLegs;k++)most[k]=most[k-1]/(asks[k-1]||1);
+  let best=null,nodes=0;
   const better=(a,b)=>!b||a.min>b.min||(a.min===b.min&&(a.legs.length<b.legs.length||(a.legs.length===b.legs.length&&Math.abs(a.pay-T)<Math.abs(b.pay-T))));
   (function dfs(start,legs,prod,min){
+    if(++nodes>400000)return;
     const pay=1/prod;
     if(legs.length>=2&&pay>=T){const cand={legs,pay,min,price:prod};if(better(cand,best))best=cand;return}
-    if(legs.length>=MAX_SUG_LEGS)return;
+    if(legs.length>=maxLegs||pay*most[maxLegs-legs.length]<T)return;
     for(let i=start;i<c.length;i++){const r=c[i],m=Math.min(min,r.streak);
       if(best&&m<best.min)break; // sorted by streak, so later legs only lower the weakest leg
       if(1/(prod*r.ask)>hi)continue;
       dfs(i+1,[...legs,r],prod*r.ask,m)}
   })(0,[],1,Infinity);
   return best}
+// Longshots: lower the minimum streak one step at a time until some mix of up to 10 legs (one per player)
+// pays between T and 25% over it; at that level take the fewest legs, then the payout closest to T.
+function suggestLong(rows,T,maxLegs=10,slack=1.25){
+  const priced=rows.filter(r=>r.ask>0&&r.ask<1),hi=T*slack;
+  for(const k of [...new Set(priced.map(r=>r.streak))].sort((x,y)=>y-x)){
+    const c=priced.filter(r=>r.streak>=k).sort((x,y)=>x.ask-y.ask);
+    const names=new Set(),cheap=[];for(const r of c){if(names.has(r.name))continue;names.add(r.name);cheap.push(r.ask)}
+    if(cheap.length<2||1/cheap.slice(0,maxLegs).reduce((p,a)=>p*a,1)<T)continue;
+    for(let L=2;L<=Math.min(maxLegs,cheap.length);L++){
+      let best=null,nodes=0;
+      (function dfs(start,legs,prod,used){
+        if(++nodes>150000)return;
+        const pay=1/prod;
+        if(pay>hi)return;
+        if(legs.length===L){if(pay>=T&&(!best||Math.abs(pay-T)<Math.abs(best.pay-T)))best={legs,pay,price:prod};return}
+        let most=pay,n=L-legs.length;for(let i=start;i<c.length&&n;i++)if(!used.has(c[i].name)){most/=c[i].ask;n--}
+        if(n||most<T)return; // even the cheapest remaining legs can't reach T
+        for(let i=start;i<c.length;i++){const r=c[i];if(used.has(r.name))continue;
+          used.add(r.name);dfs(i+1,[...legs,r],prod*r.ask,used);used.delete(r.name);
+          if(best&&Math.abs(best.pay-T)<T*0.01)return}
+      })(0,[],1,new Set());
+      if(best){best.min=Math.min(...best.legs.map(r=>r.streak));return best}
+    }
+  }
+  return null}
 const fmtX=t=>String(t).replace(/[.]0$/,'')+'×';
 function quick(rows){
   const el=$('qp');
@@ -713,21 +821,23 @@ function draw(){
   save();
   btns($('kind'),Object.keys(KINDS).map(k=>KINDS[k]),KINDS[S.kind],v=>{S.kind=Object.keys(KINDS).find(k=>KINDS[k]===v);draw()});
   const games=S.kind==='games';
-  $('kick').textContent={h2h:'Kalshi lines a player or team has hit in every recent meeting with today’s opponent, over the last three seasons.',form:'Kalshi lines a player or team has hit in every one of their most recent games this season.',games:'Each team’s last 10 game totals, next to the total Kalshi is offering.'}[S.kind];
-  const pool=games?D.games:D.rows.filter(r=>r.kind===S.kind);
+  $('kick').textContent={h2h:'Kalshi lines a player or team has hit in every recent meeting with today’s opponent, over the last three seasons.',form:'Kalshi lines a player or team has hit in every one of their most recent games this season.',games:'Each team’s last 10 game totals, next to the total Kalshi is offering.',longshot:'Parlays paying 10× or more, built from the longest recent-form streaks. Most longshots lose: the prices below show how rarely Kalshi expects them to hit.'}[S.kind];
+  const longs=S.kind==='longshot';
+  const pool=games?D.games:D.rows.filter(r=>r.kind===(longs?'form':S.kind));
   btns($('tabs'),['All',...D.leagues.filter(l=>pool.some(r=>r.league===l))],S.league,v=>{S.league=v;S.tab='';draw()},
     l=>pool.filter(r=>l==='All'||r.league===l).length);
   if(S.league!=='All'&&!pool.some(r=>r.league===S.league))S.league='All';
   const subs=S.league==='All'||games?[]:['',...D.sub[S.league]].filter(t=>!t||pool.some(r=>r.league===S.league&&r.tab===t));
   btns($('sub'),subs,S.tab,v=>{S.tab=v;draw()});
   const lg=S.league==='All'?'':S.league+' ';
-  $('title').textContent=games?lg+'Games today':S.kind==='h2h'?lg+'Head-to-head streaks':lg+'Streaks';
+  $('title').textContent=games?lg+'Games today':longs?lg+'Longshots':S.kind==='h2h'?lg+'Head-to-head streaks':lg+'Streaks';
   document.title=$('title').textContent+' · 100% Streaks';
-  $('sort').hidden=games; $('qp').hidden=games;
+  $('sort').hidden=games||longs; $('qp').hidden=games||longs;
   $('q').placeholder=games?'Search team':'Search player or team';
   if(games)return drawGames();
   $('list').className='list';
   const rows=pool.filter(r=>(S.league==='All'||r.league===S.league)&&(!S.tab||r.tab===S.tab)&&matchQ(r.name,r.team,r.opp)).sort(SORTS[S.sort]);
+  if(longs)return drawLongs(rows);
   quick(rows);
   const priced=rows.filter(r=>r.ask).length;
   $('count').innerHTML=`<span>${rows.length} streak${rows.length===1?'':'s'}</span><span>${priced} with a YES price</span>`;
@@ -735,6 +845,23 @@ function draw(){
   $('list').querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>copy(b.dataset.t,b));
   $('list').querySelectorAll('.add').forEach(b=>b.onclick=()=>toggleLeg(BYKEY.get(b.closest('.row').dataset.k)));
   syncRows();
+}
+function drawLongs(rows){
+  const priced=rows.filter(r=>r.ask&&r.ask<1).length;
+  const aim=parseFloat(AIM),targets=[...LONG_TARGETS];
+  if(aim>=10&&!targets.includes(aim))targets.push(aim);
+  targets.sort((x,y)=>x-y);
+  $('count').innerHTML=`<span>Built from ${priced} streak${priced===1?'':'s'} with a YES price</span><label class="aim">Aim for <input type="number" id="aim" min="10" step="1" inputmode="numeric" value="${esc(AIM)}" placeholder="25" aria-label="Custom target payout, 10 or more">×</label>`;
+  $('aim').onchange=e=>{AIM=e.target.value;drawLongs(rows);$('aim').focus()};
+  $('list').className='longs';
+  const sugs=targets.map(T=>({T,s:priced>=2?suggestLong(rows,T):null}));
+  $('list').innerHTML=sugs.map(({T,s},i)=>s?`<section class="long">
+    <div class="lh"><div class="x num">${fmtX(T)}</div><div class="pr num"><b>${(s.price*100).toFixed(2)}¢</b><small>pays ${s.pay.toFixed(1)}×</small></div><button type="button" class="btn go" data-s="${i}">Use this</button></div>
+    <ol class="ll">${s.legs.map(r=>`<li><span class="sn num">${r.streak}</span><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
+      <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}${S.league==='All'?', '+esc(r.league):''}</div></div><span class="c num">${cents(r.ask)}¢</span></li>`).join('')}</ol>
+    <p class="lf">${s.legs.length} legs, shortest streak ${s.min} games. At these prices Kalshi puts the chance that every leg hits at about 1 in ${Math.round(s.pay)}.</p></section>`
+    :`<section class="long none"><div class="lh"><div class="x num">${fmtX(T)}</div><p>No mix of up to 10 of these streaks pays between ${fmtX(T)} and ${fmtX(+(T*1.25).toFixed(1))}.</p></div></section>`).join('');
+  $('list').querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{SLIP=sugs[+b.dataset.s].s.legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=true;store();syncRows();drawSlip()});
 }
 const n1=v=>Number.isInteger(v)?v:v.toFixed(1);
 function bar(t,lo,hi,line){
@@ -767,7 +894,7 @@ addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
 </script></body></html>

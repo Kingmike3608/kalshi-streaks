@@ -1,6 +1,6 @@
 # 100% Streaks
 
-A daily page of Kalshi player-prop and goal-line streaks for the NBA, NHL, NFL, EPL, La Liga, Ligue 1 and MLS, plus a Games view with each team's last-10 scoring ranges next to Kalshi's game total.
+A daily page of Kalshi player-prop and goal-line streaks for the NBA, NHL, NFL, EPL, La Liga, Ligue 1 and MLS, club competitions (Champions League, Europa League, Conference League, domestic cups, Libertadores and more) and international soccer (World Cup, Nations League, AFCON, friendlies and more), plus a Games view with each team's last-10 scoring ranges next to Kalshi's game total.
 
 `streaks.py` pulls open markets from Kalshi's public API and game logs from ESPN, then writes a single HTML page. A GitHub Action rebuilds it every hour from 09:17 to 23:17 UTC, and on every push to main, and publishes it on GitHub Pages.
 
@@ -10,7 +10,7 @@ python3 streaks.py --selftest  # check the streak math
 python3 streaks.py --sample    # write sample.html with made-up data to test the layout offline
 ```
 
-Suggested parlays near 1.5×, 2×, 3× and 5× sit above the list, built from the streaks on screen: 2 to 6 legs, one per player, paying up to 20% over the target, with the longest shortest-streak preferred. Tap **Use this** to load one, or **Add** on any streak to build your own. The slip at the bottom shows the combined YES price and what a stake would pay, warns when the same player appears twice, and copies the tickers. It is saved in your browser until you clear it.
+Suggested parlays near 1.5×, 2×, 3× and 5× sit above the list, built from the streaks on screen: 2 to 6 legs, one per player, paying up to 20% over the target, with the longest shortest-streak preferred. The **Longshots** tab does the same for 10×, 20×, 50×, 100× or any target you type, with up to 10 legs: it starts from the longest streaks and lets shorter ones in only as far as the target needs. Tap **Use this** to load one, or **Add** on any streak to build your own. The slip at the bottom shows the combined YES price and what a stake would pay, warns when the same player appears twice, and copies the tickers. It is saved in your browser until you clear it.
 
 To rebuild the live page now, open the Actions tab, pick **Streaks page** and click **Run workflow**.
 
