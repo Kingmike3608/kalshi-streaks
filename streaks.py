@@ -231,11 +231,13 @@ def soccer_lineups(path, games, now):
 
 def roster_index(path, games):
     """Normalized name -> player info (incl. this window's opponent), for every team playing in the window."""
-    opp = {}  # team id -> (opponent id, opponent abbreviation)
+    opp, start = {}, {}  # team id -> (opponent id, opponent abbreviation); team id -> kickoff
     for g in games:
         a, b = g["teams"]
         opp.setdefault(a["id"], (b["id"], b["abbr"]))
         opp.setdefault(b["id"], (a["id"], a["abbr"]))
+        start.setdefault(a["id"], g["date"])
+        start.setdefault(b["id"], g["date"])
     index = {}
     for d in ThreadPoolExecutor(8).map(lambda t: get(f"{ESPN}/{path}/teams/{t}/roster"), opp):
         team = d.get("team", {})
@@ -245,6 +247,7 @@ def roster_index(path, games):
         opp_id, opp_abbr = opp.get(team.get("id"), ("", ""))
         for p in people:
             index[norm(p["displayName"])] = dict(id=p["id"], name=p["displayName"], team=team.get("abbreviation", ""),
+                                                t0=start.get(team.get("id")),
                                                 logo=logo, pos=(p.get("position") or {}).get("abbreviation", ""),
                                                 opp_id=opp_id, opp=opp_abbr, season=d.get("season", {}).get("year"))
     return index
@@ -344,6 +347,11 @@ def game_codes(event_ticker, codes):
     return None
 
 
+def quote(m):
+    """YES ask and bid in dollars; the bid lets the page find Kalshi's midpoint and the spread you pay."""
+    return dict(ask=float(m.get("yes_ask_dollars") or 0), bid=float(m.get("yes_bid_dollars") or 0))
+
+
 def over_line(m):
     """Kalshi 'Over 248.5' market -> 249 (the score needed), from its strike or ticker suffix."""
     strike = m.get("floor_strike")
@@ -437,7 +445,7 @@ def build_league(league, cfg, today):
         past = hist.get(t["id"], [])
         return dict(kind="form", league=league, tab=tab, name=t["name"], team=t["abbr"], opp=other["abbr"],
                     logo=t["logo"], label=label, line=line, streak=n, ticker=m["ticker"], is_team=True,
-                    ask=float(m.get("yes_ask_dollars") or 0), day=local_day(g["date"]),
+                    **quote(m), day=local_day(g["date"]), t0=g["date"],
                     an=analysis([x[key] for x in past], line, [x[key] for x in past if x["opp"] == other["id"]]))
     if cfg.get("soccer"):
         team_lines = {}  # (game id, team id) -> {goals needed: market}
@@ -507,8 +515,8 @@ def game_lines(league, cfg, today, games, hist, codes, find_game):
             return
         vals = [key(x) for x in mine]
         row = dict(kind="game", league=league, tab=tab, name=t["name"], team=t["abbr"], opp=other["abbr"], logo=t["logo"],
-                   label=label, line=line, streak=streak(vals, line), ticker=m["ticker"], ask=ask, is_team=True,
-                   day=local_day(g["date"]), desc=desc, an=analysis(vals, line, [key(x) for x in mine if x["opp"] == other["id"]]))
+                   label=label, line=line, streak=streak(vals, line), ticker=m["ticker"], **quote(m), is_team=True,
+                   day=local_day(g["date"]), t0=g["date"], desc=desc, an=analysis(vals, line, [key(x) for x in mine if x["opp"] == other["id"]]))
         if total:
             row["an2"] = dict(analysis([key(x) for x in theirs], line), team=other["abbr"])
         if season_chance(row) >= 0.6 and season_chance(row) > ask:  # the page's ladder only picks these
@@ -616,7 +624,7 @@ def player_rows(league, cfg, today, games):
                 m = by_line[line]
                 rows.append(dict(kind=kind, league=league, tab=tab, name=p["name"], pid=p["id"], team=p["team"], opp=p["opp"],
                                  logo=p["logo"], label=label, line=line, streak=n, ticker=m["ticker"],
-                                 ask=float(m.get("yes_ask_dollars") or 0), day=str(event_date(m["event_ticker"])),
+                                 **quote(m), day=str(event_date(m["event_ticker"])), t0=p.get("t0"),
                                  an=analysis(values, line, [stat(g) for g in h2h] if kind == "form" else None)))
     return rows
 
@@ -985,16 +993,17 @@ function drawSlip(){
       ${n<2?'<p class="note">Add at least one more leg to make a parlay.</p>':''}
       <div class="sum num"><span>Combined price, every leg must hit</span><b>${(price*100).toFixed(1)}¢</b>
         <span><label class="stake">Stake $<input type="number" id="stake" min="1" step="1" inputmode="decimal" value="${STAKE}" aria-label="Stake in dollars"></label></span>
-        <b>pays <span class="big" id="ret">${money(STAKE/price)}</span></b></div>
+        <b>pays <span class="big" id="ret">${money(STAKE/withFee(price))}</span></b></div>
+      ${(()=>{if(n<2)return '';const q=parlayMath(SLIP);return `<p class="note num">After Kalshi's fee (about ${money(STAKE*fee(price)/withFee(price))} on this stake) it has to hit ${pct(q.c)} of the time to break even.${q.known?` Season records put it at ${pct(q.p)}, an expected ${centsPer(q.ev)} per $1.`:''}${q.kept!=null?` Spread and fee take about ${pct(q.kept)} of what you pay.`:''}</p>`})()}
       ${twice.length?`<div class="warn">${twice.map(k=>esc(nm(SLIP.find(r=>r.name===k)))).join(' and ')} ${twice.length===1?'appears':'appear'} more than once. Lines on the same player move together, so Kalshi's real price will be higher than this, or it may not offer the combo.</div>`:''}
       <div class="slip-acts">${TOKEN&&n>1?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers.join(',')}" target="_blank" rel="noopener">Open in Kalshi Helper</a>`:''}
         <button type="button" class="btn${TOKEN?'':' go'}" id="scopy">Copy ${n} ticker${n===1?'':'s'}</button>
         <button type="button" class="btn quiet" id="sclear">Clear slip</button></div>
-      <p class="note">The combined price multiplies the YES prices as if the legs were independent, before fees. Kalshi quotes the real combo price and only combines legs from supported collections.</p>
+      <p class="note">The combined price multiplies the YES prices as if the legs were independent; the payout takes off Kalshi's standard fee. Kalshi quotes the real combo price and only combines legs from supported collections.</p>
     </div>`;
   $('sbar').onclick=()=>{slipOpen=!slipOpen;drawSlip()};
   el.querySelectorAll('.leg button').forEach(b=>b.onclick=()=>toggleLeg(SLIP[+b.dataset.i]));
-  $('stake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){STAKE=v;store();$('ret').textContent=money(STAKE/price)}};
+  $('stake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){STAKE=v;store();$('ret').textContent=money(STAKE/withFee(price))}};
   $('scopy').onclick=e=>{copy(tickers.join(' '));e.target.textContent='Copied';setTimeout(()=>e.target.textContent=`Copy ${n} ticker${n===1?'':'s'}`,1400)};
   $('sclear').onclick=()=>{SLIP=[];DROPPED=0;slipOpen=false;store();syncRows();drawSlip()};
 }
@@ -1053,7 +1062,7 @@ function quick(rows){
   el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below, leaving out anyone listed out or doubtful. Tap <b>Add</b> on any streak to build your own.</p>`+
     sugs.map(({T,s},i)=>s?`<div class="sug"><div class="x num">${fmtX(T)}</div>
       <div class="lg">${s.legs.map(r=>`<span>${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}</span>`).join(', ')}
-        <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}</small>
+        <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}${(()=>{const q=parlayMath(s.legs);return q.kept!=null?`; spread and fee take ${pct(q.kept)}`:''})()}</small>
         <details class="mini"><summary>Why</summary><ul>${s.legs.map(r=>`<li><b>${esc(nm(r))}</b>: ${reason(r)}.</li>`).join('')}</ul></details></div>
       <div class="pr num"><b>${(s.price*100).toFixed(1)}¢</b><small>pays ${s.pay.toFixed(2)}×</small></div>
       <button type="button" class="btn" data-s="${i}">Use this</button></div>`
@@ -1167,8 +1176,9 @@ function deepLeg(r){const f=facts(r),L=r.line,u=unit(r),fl=flags(r),g=r.kind==='
       ${f.low!=null&&r.streak>1?`<dt>Closest call</dt><dd>${n1x(f.low)} during the streak, ${f.low-L===0?'right on the line':n1x(+(f.low-L).toFixed(1))+' over'}</dd>`:''}
       ${f.vs&&f.vs[1]?`<dt>${vsLabel}</dt><dd>${f.vs[0]} of ${f.vs[1]} games</dd>`:''}
       ${lineupFacts(r)}
-      <dt>Kalshi's price</dt><dd>${cents(r.ask)}¢, so the market gives it about ${pct(r.ask)}</dd>
-      <dt>History vs price</dt><dd>Season record says about ${pct(p)}${a2?' (both teams averaged)':''}, ${gap>0?`${gap} points above the price`:gap<0?`${-gap} points below the price`:'the same as the price'}</dd>
+      <dt>Break-even</dt><dd>${cents(r.ask)}¢ only pays off if it hits ${pct(r.ask)} of the time${mid(r)?`. Kalshi's midpoint is ${(mid(r)*100).toFixed(1)}¢ (bid ${cents(r.bid)}¢), so the spread costs ${((r.ask-mid(r))*100).toFixed(1)}¢ of that`:''}</dd>
+      <dt>Season record</dt><dd>About ${pct(p)}${a2?' (both teams averaged)':''}, give or take ${pts(perr(r))} (one standard error)</dd>
+      <dt>Edge</dt><dd>${gap>0?`${gap} points over the price, ${edgeOk(r)?'more than the margin of error':'inside the margin of error, so it could be noise'}`:gap<0?`${-gap} points under the price: no edge`:'None: the record matches the price'}. Bought alone, about ${centsPer(p/withFee(r.ask)-1)} per $1 after Kalshi's fee</dd>
     </dl>
     ${fl.length?`<ul class="flags">${fl.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</li>`}
 function lineupFacts(r){const g=gameOf(r);if(!g)return '';const out=[],day=gday(g);
@@ -1185,29 +1195,50 @@ function deepParlay(p){const legs=p.legs;
   const same=Object.values(games).filter(g=>g.length>1);
   const kinds=[...new Set(legs.map(r=>r.kind==='game'?r.tab.toLowerCase():r.is_team?'team streak':'player streak'))];
   return `<div class="why"><h4>Why this mix</h4><ul>
-    <li>The ladder scores every ${esc(S.sport.toLowerCase())} market it has a season record for: player and team streaks, winners, spreads, game totals and team totals, priced 42¢ to 97¢ with at least 8 games of history. Each gets a chance from its record this season (two made-up games, one hit and one miss, are mixed in so short records don't look perfect). It then keeps the mix paying 2.00× to 2.40×, one leg per player or game, where that chance beats Kalshi's price by the most.</li>
+    <li>The ladder scores every ${esc(S.sport.toLowerCase())} market it has a season record for: player and team streaks, winners, spreads, game totals and team totals, priced 42¢ to 97¢ with at least 8 games of history. Each gets a chance from its record this season (two made-up games, one hit and one miss, are mixed in so short records don't look perfect). A leg only counts when that chance beats Kalshi's price by more than its own margin of error, and the whole mix has to come out ahead after Kalshi's fee. It then keeps the mix paying 2.00× to 2.40×, one leg per player or game, with the best combined chance.</li>
     <li>This mix uses ${kinds.join(', ')}.</li>
-    <li class="num">Kalshi prices the parlay at ${(p.price*100).toFixed(1)}¢, a ${pct(p.price)} chance that every leg hits. Season records multiplied together give ${pct(p.prob)}. ${p.prob>p.price?'That gap is the case for the pick, but past games don’t decide future ones, and legs are treated as if they don’t affect each other.':'The price already reflects past results.'}</li>
+    ${(()=>{const q=parlayMath(legs);return `<li class="num">Kalshi prices the parlay at ${(p.price*100).toFixed(1)}¢, a ${pct(p.price)} chance that every leg hits. With Kalshi's fee it costs about ${(q.c*100).toFixed(1)}¢ per $1 of payout, so it has to hit ${pct(q.c)} of the time to break even. Season records multiplied together give ${pct(q.p)}, an expected ${centsPer(q.ev)} per $1 staked. ${q.p-q.c>0.15?'That is a far bigger gap than real edges usually are. Kalshi’s traders see the same records, so a gap this size more likely means the records overstate the chance (a short season, the schedule, this matchup) than that the market is wrong. Treat it as a reason to check each leg, not to stake more.':q.ev>0?'That gap is the case for the pick, but past games don’t decide future ones, and legs are treated as if they don’t affect each other.':'The price already covers what the records show.'}</li>
+    ${q.kept!=null?`<li class="num">Spread and fee: Kalshi's own midpoints multiply to ${(q.c*(1-q.kept)*100).toFixed(1)}¢, so about ${pct(q.kept)} of what you pay goes to the spread and fee rather than the forecast. Every extra leg adds its own spread.</li>`:''}
+    <li class="num">Sizing: the ladder rolls your whole bankroll into each rung, which is a challenge, not a staking plan. ${q.kelly>0?`Taking the season records and Kalshi's price halfway each (${pct(q.pf)}), the Kelly formula cut to a quarter, as most professionals use it because the estimate itself could be off, would stake about ${(q.kelly/4*100).toFixed(1)}% of a bankroll on this.`:'Taking the season records and Kalshi’s price halfway each, the Kelly formula says not to stake it at all.'}</li>`})()}
     ${same.length?same.map(g=>`<li>${g.map(r=>esc(r.desc||nm(r))).join(' and ')} come from the same game, so their results can move together.</li>`).join(''):'<li>No two legs share a game, so one bad game can sink only one leg.</li>'}
     <li>Injury report and lineups are ESPN’s as of ${esc(D.built)}. Players listed out, doubtful or questionable are left out of the ladder, and new injuries on either team are flagged under each leg. Not checked: rest days, travel and weather, or news since that update.</li></ul></div>`}
 // Per-sport ladder pool and pick.
 const SPORTS=['Basketball','Hockey','Football','Soccer'];
 const sportOf=l=>l==='NBA'?'Basketball':l==='NHL'?'Hockey':l==='NFL'?'Football':'Soccer';
 function phat(r){const f=a=>(a.hits+1)/(a.n+2),p=f(r.an||{hits:0,n:0});return r.an2?(p+f(r.an2))/2:p}
+// Pricing math, after "The Quantitative Edge in Sports Pricing" (@holyliquidd): turn each price into the hit rate it
+// needs, take Kalshi's fee and spread into account, and only call an edge an edge when it beats the estimate's own error.
+const FEE_RATE=0.07; // Kalshi's standard trading fee: 7% x price x (1 - price) per contract, rounded up per order
+const fee=a=>FEE_RATE*a*(1-a);
+const withFee=a=>a+fee(a);                                   // what a $1-payout contract really costs
+const mid=r=>r.bid>0&&r.ask>r.bid?(r.ask+r.bid)/2:null;      // Kalshi's own forecast, spread taken out
+function perr(r){// one standard error of the season-record estimate
+  const s=a=>{const p=(a.hits+1)/(a.n+2);return Math.sqrt(p*(1-p)/(a.n+2))},e=s(r.an||{hits:0,n:0});
+  return r.an2?Math.hypot(e,s(r.an2))/2:e}
+const edgeOk=r=>phat(r)-r.ask>perr(r);                       // the gap beats the estimate's own error
+function parlayMath(legs){// price, fee, expected value, spread cost and Kelly stake for a set of legs
+  const a=legs.reduce((x,r)=>x*r.ask,1),c=withFee(a),p=legs.reduce((x,r)=>x*phat(r),1);
+  const ms=legs.map(mid),m=ms.every(v=>v)?ms.reduce((x,y)=>x*y,1):null,d=1/c;
+  // Kalshi's traders see the same records, so sizing uses the record and the market's midpoint averaged:
+  // a big disagreement with the market is a reason to doubt the record, not to stake more.
+  const pf=(p+(m||a))/2;
+  return {a,c,p,pf,ev:p*d-1,kept:m?1-m/c:null,kelly:(pf*d-1)/(d-1),known:legs.every(r=>r.an&&r.an.n)}}
+const pts=x=>Math.round(x*100)+(Math.round(Math.abs(x)*100)===1?' point':' points');
+const centsPer=x=>(x>=0?'+':'\u2212')+Math.abs(x*100).toFixed(1)+'¢';
 const INJ_LEAGUES=new Set(['NBA','NHL','NFL']);
 function ladderPool(sp){return D.rows.filter(r=>(r.kind==='form'||r.kind==='game')&&sportOf(r.league)===sp&&!injOf(r)&&r.ask>=0.3&&r.ask<=0.97&&r.an&&r.an.n>=8&&(!r.an2||r.an2.n>=8))}
 const entity=r=>r.kind==='game'||r.is_team?'g:'+r.league+'|'+[r.team,r.opp].sort().join('|'):'p:'+r.name;
 function ladderPick(sp){
   const T=2,hi=2.4,per={},c=[];
   // legs under 1/2.4 (about 42 cents) overshoot on their own; keep the best-value 30 others, at most 2 per player or game
-  for(const x of ladderPool(sp).map(r=>({r,p:phat(r)})).filter(x=>x.p>=0.6&&x.p>x.r.ask&&x.r.ask>=1/hi)
+  for(const x of ladderPool(sp).map(r=>({r,p:phat(r)})).filter(x=>x.p>=0.6&&edgeOk(x.r)&&x.r.ask>=1/hi)
       .sort((x,y)=>(Math.log(y.p)-Math.log(y.r.ask))-(Math.log(x.p)-Math.log(x.r.ask)))){
     const e=entity(x.r);if((per[e]=(per[e]||0)+1)>2)continue;c.push(x);if(c.length>=30)break}
   let best=null,nodes=0;
   (function dfs(start,legs,prod,score,used){
     if(++nodes>300000)return;
     const pay=1/prod;
-    if(legs.length>=2&&pay>=T){if(!best||score>best.score+1e-9||(Math.abs(score-best.score)<1e-9&&legs.length<best.legs.length))best={legs:legs.map(x=>x.r),pay,price:prod,score,prob:Math.exp(score)};return}
+    if(legs.length>=2&&pay>=T&&Math.exp(score)/withFee(prod)>1){if(!best||score>best.score+1e-9||(Math.abs(score-best.score)<1e-9&&legs.length<best.legs.length))best={legs:legs.map(x=>x.r),pay,price:prod,score,prob:Math.exp(score)};return}
     if(legs.length>=6)return;
     for(let i=start;i<c.length;i++){const x=c[i],e=entity(x.r);if(used.has(e)||1/(prod*x.r.ask)>hi)continue;
       used.add(e);dfs(i+1,[...legs,x],prod*x.r.ask,score+Math.log(x.p),used);used.delete(e)}
@@ -1224,8 +1255,12 @@ function ladderState(sp=S.sport){let L;try{L=JSON.parse(localStorage.getItem(LKE
 function saveLadder(L,sp=S.sport){try{localStorage.setItem(LKEY+'-'+sp,JSON.stringify(L))}catch(e){}}
 // Auto-marking: results.json (published by each hourly build) holds Kalshi's settlement for every market the
 // ladder could pick. All legs YES marks the rung hit, any NO marks it missed; a voided leg is left to you.
-let RES=null,RES_AT='';
+let RES=null,RES_AT='',RESC={};
 const legResult=l=>RES&&RES[l.ticker]||'';
+// Closing-price check: the last price before the start against the price the leg was locked at. Prices settle far
+// faster than results, so a market that keeps moving toward the picks is the earliest sign the method has an edge.
+const clv=l=>RESC[l.ticker]!=null&&l.ask?RESC[l.ticker]-l.ask:null;
+const clvText=l=>{const x=clv(l);return x==null?'':` <small class="num">locked at ${cents(l.ask)}¢, ${l.t0&&Date.parse(l.t0)>Date.now()?'now':'last before the start'} ${cents(RESC[l.ticker])}¢</small>`};
 function autoMark(){let changed=[];
   for(const sp of SPORTS){const L=ladderState(sp),st=L.steps[L.steps.length-1];if(!st||st.result)continue;
     const rs=st.legs.map(legResult);
@@ -1233,8 +1268,8 @@ function autoMark(){let changed=[];
     saveLadder(L,sp);changed.push(sp)}
   return changed}
 function loadResults(){
-  if(!SPORTS.some(sp=>{const L=ladderState(sp),st=L.steps[L.steps.length-1];return st&&!st.result}))return;
-  fetch('results.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;RES=d.results||{};RES_AT=d.updated||'';
+  if(!SPORTS.some(sp=>ladderState(sp).steps.length))return; // nobody has a ladder: don't fetch
+  fetch('results.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{if(!d)return;RES=d.results||{};RES_AT=d.updated||'';RESC=d.close||{};
     autoMark();if(S.kind==='ladder')draw()}).catch(()=>{})}
 function ladderMath(L){const start=+L.start||10,steps=L.steps;
   let cut=-1;steps.forEach((st,i)=>{if(st.result==='lost')cut=i});
@@ -1244,7 +1279,16 @@ function ladderMath(L){const start=+L.start||10,steps=L.steps;
   const runs=steps.filter(st=>st.result==='lost').length+1;
   let lostRung=0;if(last&&last.result==='lost'){lostRung=1;for(let i=steps.length-2;i>=0&&steps[i].result==='won';i--)lostRung++}
   return {start,run,bank,last,runs,best,won:run.filter(st=>st.result==='won').length,pending:last&&!last.result?last:null,lostRung}}
-const snap=r=>({desc:r.desc,tab:r.tab,an2:r.an2,day:r.day,ticker:r.ticker,kind:r.kind,name:r.name,line:r.line,label:r.label,team:r.team,opp:r.opp,league:r.league,streak:r.streak,ask:r.ask,logo:r.logo,is_team:r.is_team,an:r.an});
+const snap=r=>({t0:r.t0,desc:r.desc,tab:r.tab,an2:r.an2,day:r.day,ticker:r.ticker,kind:r.kind,name:r.name,line:r.line,label:r.label,team:r.team,opp:r.opp,league:r.league,streak:r.streak,ask:r.ask,logo:r.logo,is_team:r.is_team,an:r.an});
+function ladderRecord(L){// closing-price shift across every leg, and how many rungs it takes to tell skill from luck
+  const legs=L.steps.flatMap(st=>st.legs).filter(l=>clv(l)!=null),out=[];
+  if(legs.length){const avg=legs.reduce((x,l)=>x+clv(l),0)/legs.length,up=legs.filter(l=>clv(l)>0).length;
+    out.push(`Closing-price check: across ${legs.length} leg${legs.length===1?'':'s'}, Kalshi's price moved ${avg>=0?'up':'down'} ${Math.abs(avg*100).toFixed(1)}¢ on average between lock-in and the start (${up} moved up). ${avg>0?'Markets moving toward the picks is the earliest sign of an edge, well before results can show it.':'Markets moving away from the picks is an early warning, even when rungs hit.'}`)}
+  const done=L.steps.filter(st=>st.result==='won'||st.result==='lost');
+  const ests=done.map(st=>{const p=((st.prob||st.legs.reduce((x,l)=>x*phat(l),1))+st.price)/2,c=withFee(st.price);return {e:p/c-1,s:Math.sqrt(p*(1-p))/c}});
+  if(done.length){const e=ests.reduce((x,y)=>x+y.e,0)/ests.length,sd=ests.reduce((x,y)=>x+y.s,0)/ests.length;
+    out.push(`${done.length} settled rung${done.length===1?'':'s'}, ${done.filter(st=>st.result==='won').length} hit. `+(e>0?`At the edge the picks were estimated to have (about ${(e*100).toFixed(1)}% a rung, records and prices averaged), it would take about ${Math.round(Math.pow(2.33*sd/e,2)).toLocaleString()} rungs before a winning record says more than luck.`:'A record this short says almost nothing about skill either way.'))}
+  return out.length?`<div class="lf">${out.map(x=>`<p>${x}</p>`).join('')}</div>`:''}
 function drawLadder(){
   const L=ladderState(),M=ladderMath(L);
   const rung=M.pending?M.run.length:M.run.length+1;
@@ -1260,7 +1304,7 @@ function drawLadder(){
   if(M.pending){const st=M.pending;
     html+=`<section class="lad"><h3>Rung ${rung} is locked in for ${esc(st.dayLabel||st.date)}</h3>
       <p class="num">${money(st.stake)} on ${st.legs.length} legs at ${(st.price*100).toFixed(1)}¢ pays about <b>${money(st.stake*st.pay)}</b> (${st.pay.toFixed(2)}×) if every leg hits.</p>
-      <ul class="legstat">${st.legs.map(l=>{const r=legResult(l);return `<li><span class="ls ${r||'wait'}">${{yes:'Hit',no:'Missed',void:'Voided'}[r]||'Waiting'}</span>${esc(l.desc||nm(l)+' '+l.line+'+ '+lab(l.label))}${r?'':injTag(injOf(D.rows.find(x=>x.ticker===l.ticker)||{}))}</li>`}).join('')}</ul>
+      <ul class="legstat">${st.legs.map(l=>{const r=legResult(l);return `<li><span class="ls ${r||'wait'}">${{yes:'Hit',no:'Missed',void:'Voided'}[r]||'Waiting'}</span>${esc(l.desc||nm(l)+' '+l.line+'+ '+lab(l.label))}${clvText(l)}${r?'':injTag(injOf(D.rows.find(x=>x.ticker===l.ticker)||{}))}</li>`}).join('')}</ul>
       <p class="lf">${RES?`Kalshi's results as of ${esc(RES_AT)}. `:''}This rung marks itself once Kalshi settles every leg (checked hourly)${st.legs.some(l=>legResult(l)==='void')?'. A voided leg needs you to decide, so mark it yourself':''}. You can also mark it now.</p>
       <div class="slip-acts"><button type="button" class="btn go" id="lwon">Every leg hit</button><button type="button" class="btn" id="llost">A leg missed</button>
       <button type="button" class="btn" id="lslip">Load into slip</button><button type="button" class="btn quiet" id="lundo">Undo lock-in</button></div>
@@ -1279,10 +1323,10 @@ function drawLadder(){
       <div class="slip-acts"><button type="button" class="btn go" id="llock">Lock in rung ${rung}</button><button type="button" class="btn" id="lslip">Load into slip</button></div>
       ${deepParlay(pick)}<ol class="deeps">${pick.legs.map(deepLeg).join('')}</ol>
       <p class="lf">Each rung is about a coin flip at Kalshi's prices, and the chance of ${rung+9} rungs in a row is about 1 in ${Math.round(Math.pow(pick.pay,10)).toLocaleString()} from here, before fees. Only stake what you're fine losing.</p>`
-      :`<p class="lf">No ${esc(S.sport.toLowerCase())} mix with a season record better than Kalshi's price pays between 2× and 2.4× today. Check back after the next update.</p>`)+`</section>`;
+      :`<p class="lf">No ${esc(S.sport.toLowerCase())} mix pays between 2× and 2.4× today with every leg's season record beating Kalshi's price by more than its margin of error and the parlay ahead after fees. Passing is part of the plan. Check back after the next update.</p>`)+`</section>`;
   }
   if(L.steps.length){let run=1,k=0;const items=L.steps.map(st=>{k++;const line=`<li class="num"><b>Run ${run}, rung ${k}</b>, ${esc(st.dayLabel||st.date)}: ${money(st.stake)} at ${st.pay.toFixed(2)}×, ${st.result==='won'?'hit':st.result==='lost'?'missed':'waiting'}${st.auto?' (from Kalshi)':''}<br><span class="sub">${st.legs.map(r=>r.desc?esc(r.desc):esc(nm(r))+' '+r.line+'+ '+esc(lab(r.label))).join(', ')}</span></li>`;if(st.result==='lost'){run++;k=0}return line});
-    html+=`<details class="lad"><summary>Every rung so far (${L.steps.length})</summary><ol class="hist">${items.reverse().join('')}</ol></details>`}
+    html+=`<details class="lad"><summary>Every rung so far (${L.steps.length})</summary>${ladderRecord(L)}<ol class="hist">${items.reverse().join('')}</ol></details>`}
   $('list').innerHTML=html;
   const redraw=()=>drawLadder(),on=(id,fn)=>{const el=$(id);if(el)el.onclick=fn};
   on('lwon',()=>{M.pending.result='won';saveLadder(L);redraw()});
@@ -1291,7 +1335,7 @@ function drawLadder(){
   on('lslip',()=>{const legs=(M.pending?M.pending.legs:pick.legs).map(l=>BYKEY.get(l.kind+'|'+l.ticker)).filter(Boolean);
     SLIP=legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=false;store();syncRows();drawSlip()});
   if($('lstake'))$('lstake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){L.start=v;saveLadder(L);$('lret').textContent=money(v*pick.pay)}};
-  on('llock',()=>{L.steps.push({date:TODAY,dayLabel:D.today,stake:M.won?M.bank:M.start,legs:pick.legs.map(snap),price:pick.price,pay:pick.pay,min:pick.min,result:null});saveLadder(L);redraw();loadResults()});
+  on('llock',()=>{L.steps.push({date:TODAY,dayLabel:D.today,stake:M.won?M.bank:M.start,legs:pick.legs.map(snap),price:pick.price,pay:pick.pay,prob:pick.prob,min:pick.min,result:null});saveLadder(L);redraw();loadResults()});
 }
 function drawLongs(rows){
   const priced=rows.filter(r=>r.ask&&r.ask<1).length;
@@ -1355,7 +1399,7 @@ addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked hourly), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked hourly), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Pricing follows "The Quantitative Edge in Sports Pricing" by @holyliquidd: each price is the hit rate it needs to break even; Kalshi's midpoint (between bid and ask) is its own forecast; a season record counts as an edge only when it beats the price by more than one standard error; payouts and expected values take off Kalshi's standard fee (7% × price × (1 − price)); the ladder also needs the whole parlay ahead after that fee; sizing averages the record with Kalshi's price and uses a quarter of the Kelly stake; and each ladder leg's price at lock-in is compared with its last price before the start, checked hourly. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
 loadResults();setInterval(loadResults,15*60*1000);
@@ -1422,6 +1466,7 @@ def sample_page():
                              ticker=f"KXSAMPLE-26DEC13{t[0]}{o[0]}-{len(rows)}", ask=rnd.choice([0, 0.42, 0.58, 0.71, 0.86, 0.93]),
                              day="2026-12-13"))
             r = rows[-1]
+            r["bid"] = round(max(0, r["ask"] - rnd.choice([0.01, 0.02, 0.03])), 2) if r["ask"] else 0
             vals = [r["line"] + rnd.randint(0, 6) for _ in range(r["streak"])] + [max(0, r["line"] - rnd.randint(1, 4))]
             vals += [r["line"] + rnd.randint(-3, 6) for _ in range(8)]
             r["an"] = analysis(vals, r["line"], [r["line"] + rnd.randint(-2, 5) for _ in range(rnd.randint(0, 6))])
@@ -1485,6 +1530,9 @@ def selftest():
     watch, results = merge_watch(dict(watch={"OLD": "2026-12-01", "KEEP": "2026-12-10"}, results={"OLD": "yes", "KEEP": "no"}),
                                  ["KEEP", "NEW"], today)
     assert watch == {"KEEP": "2026-12-10", "NEW": "2026-12-13"} and results == {"KEEP": "no"}
+    now = datetime(2026, 12, 13, 20, tzinfo=timezone.utc)
+    rows = [dict(ticker="KEEP", ask=0.6, t0="2026-12-13T19:00Z"), dict(ticker="NEW", ask=0.55, t0="2026-12-13T23:00Z")]
+    assert closing_prices(dict(close={"KEEP": 0.58, "OLD": 0.4}), rows, watch, now) == {"KEEP": 0.58, "NEW": 0.55}
     import os, tempfile
     with tempfile.NamedTemporaryFile() as f:
         page, day = Path(f.name), datetime(2026, 11, 14)
@@ -1535,6 +1583,17 @@ def merge_watch(prev, tickers, today):
     return watch, results
 
 
+def closing_prices(prev, rows, watch, now):
+    """Last YES ask seen before each followed market's game started (builds run hourly, so up to an hour early).
+    Compared with the price a ladder leg was locked at, it shows whether the market moved toward the pick."""
+    close = {t: v for t, v in (prev.get("close") or {}).items() if t in watch}
+    for r in rows:
+        t0 = r.get("t0")
+        if r["ticker"] in watch and r["ask"] and t0 and datetime.fromisoformat(t0.replace("Z", "+00:00")) > now:
+            close[r["ticker"]] = r["ask"]
+    return close
+
+
 def update_results(rows, today, prev):
     """Settlement of every market the ladder could have picked, so the page can mark rungs by itself.
     Public market data: no account or key involved. Each ticker is looked up once its game date has passed,
@@ -1550,9 +1609,11 @@ def update_results(rows, today, prev):
                 results[m["ticker"]] = res
             elif m.get("status") in ("finalized", "settled"):
                 results[m["ticker"]] = "void"
-    print(f"results: following {len(watch)} markets, {len(results)} settled ({len(due_now)} checked)", file=sys.stderr)
+    close = closing_prices(prev, rows, watch, datetime.now(timezone.utc))
+    print(f"results: following {len(watch)} markets, {len(results)} settled ({len(due_now)} checked), "
+          f"{len(close)} pre-game prices", file=sys.stderr)
     return dict(updated=datetime.now(ZoneInfo("America/New_York")).strftime("%b %-d, %-I:%M %p ET"),
-                results=results, watch=watch)
+                results=results, watch=watch, close=close)
 
 
 def previous_results(path):
