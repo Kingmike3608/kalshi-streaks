@@ -17,3 +17,5 @@ First-time visitors get a 7-step tour of the page; **New here? Take the 1-minute
 To rebuild the live page now, open the Actions tab, pick **Streaks page** and click **Run workflow**.
 
 Streaks show past results against Kalshi lines. They are not predictions or betting advice.
+
+Each ladder pick is laid out like a ladder-challenge video: a headline with the previous hit count, a game-log bar chart (green hit, red miss, the line dashed in yellow, opponent and date under each bar, a "?" for the next game) and a next-game defense card. NFL shows per-game yards and touchdowns allowed with league ranks; NBA, NHL and soccer show points or goals allowed and scored. The ladder header keeps an all-time win-loss record.

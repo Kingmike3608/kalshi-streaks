@@ -204,6 +204,49 @@ def injury_report(path):
     return out
 
 
+NFL_DEFENSE = {"pyd": "passingYards", "ryd": "rushingYards", "rec": "receptions", "ptd": "passingTouchdowns",
+               "rtd": "rushingTouchdowns", "pts": "totalPoints"}  # what each opponent allows per game, ESPN-ranked
+
+
+def defense_ranks(league, cfg, team_ids):
+    """{team id: {stat: [per game, rank]}, "_of": teams ranked}: rank 1 allows the least (scores the most for "off").
+    NFL uses ESPN's own opponent stats; other leagues rank points or goals for and against from every team's schedule.
+    Club cups and international competitions have no league table to rank against, so they get none."""
+    if cfg.get("cup") or cfg.get("intl"):
+        return {}
+    out = {}
+    if league == "NFL":
+        def one(tid):
+            try:
+                cats = get(f"{ESPN}/{cfg['path']}/teams/{tid}/statistics").get("results", {}).get("opponent") or []
+            except Exception:
+                return tid, {}
+            stats = {st["name"]: st for c in cats for st in c.get("stats", [])}
+            return tid, {k: [round(stats[n].get("perGameValue") or stats[n].get("value") or 0, 1), stats[n].get("rank")] for k, n in NFL_DEFENSE.items()
+                         if n in stats and stats[n].get("rank")}
+        out = {tid: d for tid, d in ThreadPoolExecutor(8).map(one, sorted(set(team_ids))) if d}
+        return dict(out, _of=32) if out else {}
+    teams = [t["team"]["id"] for sp in get(f"{ESPN}/{cfg['path']}/teams").get("sports", [])
+             for lg in sp.get("leagues", []) for t in lg.get("teams", [])]
+
+    def one(tid):
+        try:
+            return tid, team_games(cfg["path"], tid)
+        except Exception:
+            return tid, []
+    avg = {}
+    for tid, gs in ThreadPoolExecutor(8).map(one, teams):
+        if len(gs) >= 3:
+            avg[tid] = (sum(g["allowed"] for g in gs) / len(gs), sum(g["scored"] for g in gs) / len(gs))
+    if len(avg) < 4:
+        return {}
+    by_def = sorted(avg, key=lambda t: avg[t][0])
+    by_off = sorted(avg, key=lambda t: -avg[t][1])
+    for tid in avg:
+        out[tid] = dict(pts=[round(avg[tid][0], 1), by_def.index(tid) + 1], off=[round(avg[tid][1], 1), by_off.index(tid) + 1])
+    return dict(out, _of=len(avg))
+
+
 LINEUP_HOURS = (-3, 4)  # soccer starting XIs are fetched for games that kicked off up to 3h ago or start within 4h
 
 
@@ -263,7 +306,9 @@ def game_log(path, athlete_id, season=None):
         for cat in st.get("categories", []):
             for e in cat.get("events", []):
                 info = meta.get(e["eventId"], {})
-                row = {"_opp": info.get("opponent", {}).get("id"), "_type": st.get("displayName", "")}
+                o = info.get("opponent", {})
+                row = {"_opp": o.get("id"), "_type": st.get("displayName", ""),
+                       "_g": [o.get("abbreviation", ""), logo_key(o.get("logo", "")), md(info.get("gameDate", ""))]}
                 for n, v in zip(names, e["stats"]):
                     try:
                         row[n.split("-")[0]] = float(v.split("-")[0])  # "made-attempted": "3-7" -> made = 3
@@ -271,6 +316,16 @@ def game_log(path, athlete_id, season=None):
                         pass
                 games.append((info.get("gameDate", ""), row))
     return [g for _, g in sorted(games, key=lambda x: x[0], reverse=True)]
+
+
+def logo_key(url):
+    """ESPN logo URL -> the short part after /teamlogos/ (the page rebuilds the URL), to keep the page small."""
+    return url.split("/teamlogos/", 1)[1] if "/teamlogos/" in url else ""
+
+
+def md(iso):
+    """ISO date -> "12/13" for the chart labels."""
+    return f"{int(iso[5:7])}/{int(iso[8:10])}" if len(iso) >= 10 else ""
 
 
 def score(competitor):
@@ -281,6 +336,7 @@ def score(competitor):
         return None
 
 
+@lru_cache(maxsize=None)
 def team_games(path, team_id):
     """This season's completed games, newest first: {scored, allowed, total, opp}."""
     out = []
@@ -292,7 +348,10 @@ def team_games(path, team_id):
         them = [x for x in c["competitors"] if x["team"]["id"] != team_id]
         if me and them and score(me[0]) is not None and score(them[0]) is not None:
             s, a = score(me[0]), score(them[0])
-            out.append((e["date"], dict(scored=s, allowed=a, total=s + a, opp=them[0]["team"]["id"], id=e["id"], date=e["date"])))
+            ot = them[0]["team"]
+            out.append((e["date"], dict(scored=s, allowed=a, total=s + a, opp=ot["id"], id=e["id"], date=e["date"],
+                                        g=[ot.get("abbreviation", ""), logo_key((ot.get("logos") or [{}])[0].get("href", "") or ot.get("logo", "")),
+                                           md(e["date"])])))
     return [g for _, g in sorted(out, key=lambda x: x[0], reverse=True)]
 
 
@@ -368,12 +427,18 @@ def streak(values, line):
     return n
 
 
-def analysis(values, line, vs=None):
+def analysis(values, line, vs=None, labels=None):
     """What the page needs to explain a pick: the last 10 values (newest first), how often the line was hit in
-    every game counted, and (for recent form) the record against today's opponent."""
-    clean = [v for v in values if v is not None]
+    every game counted, the season average, and (for recent form) the record against today's opponent.
+    labels (one [opponent, logo, "m/d"] per value) put who each game was against under the chart."""
+    pairs = [(v, lb) for v, lb in zip(values, labels or [None] * len(values)) if v is not None]
+    clean = [v for v, _ in pairs]
     a = dict(vals=[int(v) if float(v).is_integer() else round(v, 1) for v in clean[:10]],
              hits=sum(v >= line for v in clean), n=len(clean))
+    if clean:
+        a["avg"] = round(sum(clean) / len(clean), 1)
+    if labels:
+        a["g"] = [lb for _, lb in pairs[:10]]
     if vs is not None:
         cv = [v for v in vs if v is not None]
         a["vs"] = [sum(v >= line for v in cv), len(cv)]
@@ -446,7 +511,8 @@ def build_league(league, cfg, today):
         return dict(kind="form", league=league, tab=tab, name=t["name"], team=t["abbr"], opp=other["abbr"],
                     logo=t["logo"], label=label, line=line, streak=n, ticker=m["ticker"], is_team=True,
                     **quote(m), day=local_day(g["date"]), t0=g["date"],
-                    an=analysis([x[key] for x in past], line, [x[key] for x in past if x["opp"] == other["id"]]))
+                    an=analysis([x[key] for x in past], line, [x[key] for x in past if x["opp"] == other["id"]],
+                                [x.get("g") for x in past]))
     if cfg.get("soccer"):
         team_lines = {}  # (game id, team id) -> {goals needed: market}
         for m in markets(f"KX{cfg['code']}TEAMTOTAL", today, cfg["days"]):
@@ -476,16 +542,24 @@ def build_league(league, cfg, today):
     xis = {}
     if cfg.get("soccer"):
         xis = soccer_lineups(cfg["path"], games, datetime.now(timezone.utc))
+    try:
+        ranks = defense_ranks(league, cfg, [t["id"] for g in games for t in g["teams"]])
+    except Exception as e:
+        print(f"  no defense ranks: {e}", file=sys.stderr)
+        ranks = {}
     for g in games:
         for t in g["teams"]:
-            news[(g["id"], t["id"])] = dict(inj=report.get(t["id"], []), goalie=t.get("goalie"), xi=xis.get((g["id"], t["id"])))
+            d = ranks.get(t["id"])
+            news[(g["id"], t["id"])] = dict(inj=report.get(t["id"], []), goalie=t.get("goalie"), xi=xis.get((g["id"], t["id"])),
+                                            d=dict(d, of=ranks["_of"]) if d else None)
     by_pid = {i["id"]: i for v in report.values() for i in v}
     for r in rows:
         i = by_pid.get(r.get("pid"))
         if i:
             r["inj"] = {k: i[k] for k in ("lvl", "st", "why", "ret", "note")}
     print(f"{league}: {len(games)} games, {len(totals)} with a Kalshi total, {len(lines)} game lines for the ladder, "
-          f"{sum(len(v) for v in report.values())} on the injury report, {len(xis)} lineups", file=sys.stderr)
+          f"{sum(len(v) for v in report.values())} on the injury report, {len(xis)} lineups, "
+          f"{max(0, len(ranks) - 1)} teams ranked", file=sys.stderr)
     return rows + lines, [insight(league, g, hist, totals.get(g["id"], {}), news) for g in games]
 
 
@@ -516,9 +590,10 @@ def game_lines(league, cfg, today, games, hist, codes, find_game):
         vals = [key(x) for x in mine]
         row = dict(kind="game", league=league, tab=tab, name=t["name"], team=t["abbr"], opp=other["abbr"], logo=t["logo"],
                    label=label, line=line, streak=streak(vals, line), ticker=m["ticker"], **quote(m), is_team=True,
-                   day=local_day(g["date"]), t0=g["date"], desc=desc, an=analysis(vals, line, [key(x) for x in mine if x["opp"] == other["id"]]))
+                   day=local_day(g["date"]), t0=g["date"], desc=desc, an=analysis(vals, line, [key(x) for x in mine if x["opp"] == other["id"]],
+                                                                         [x.get("g") for x in mine]))
         if total:
-            row["an2"] = dict(analysis([key(x) for x in theirs], line), team=other["abbr"])
+            row["an2"] = dict(analysis([key(x) for x in theirs], line, labels=[x.get("g") for x in theirs]), team=other["abbr"])
         if season_chance(row) >= 0.6 and season_chance(row) > ask:  # the page's ladder only picks these
             out.append(row)
     unit = "goals" if cfg.get("soccer") or league == "NHL" else "points"
@@ -625,7 +700,8 @@ def player_rows(league, cfg, today, games):
                 rows.append(dict(kind=kind, league=league, tab=tab, name=p["name"], pid=p["id"], team=p["team"], opp=p["opp"],
                                  logo=p["logo"], label=label, line=line, streak=n, ticker=m["ticker"],
                                  **quote(m), day=str(event_date(m["event_ticker"])), t0=p.get("t0"),
-                                 an=analysis(values, line, [stat(g) for g in h2h] if kind == "form" else None)))
+                                 an=analysis(values, line, [stat(g) for g in h2h] if kind == "form" else None,
+                                             [g.get("_g") for g in played] if kind == "form" else None)))
     return rows
 
 
@@ -731,6 +807,32 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .chart i{position:absolute;left:0;right:0;text-align:center;font-style:normal;font-size:10.5px;color:var(--mut);line-height:14px;margin-bottom:1px}
 .chart s{position:absolute;left:0;right:0;border-top:1px solid var(--faint)}
 .chart-who{font-size:12.5px;color:var(--mut);margin-top:12px}
+/* Ladder leg cards: a dark game-log card and the opponent's defense ranks */
+.lt{flex-wrap:wrap;row-gap:4px}.lt b{font:700 20px/1.15 var(--display,inherit);letter-spacing:.01em}
+.lt span{font-size:13px;font-weight:700;color:#1e9e4a;background:#e7f6ec;border-radius:3px;padding:1px 6px}.lt span.bad{color:var(--red);background:#fdf0f1}
+.gc{background:#111418;color:#e8edf2;border-radius:12px;padding:12px 12px 8px;margin-top:10px}
+.gch{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;font-size:14px}.gch b{font-weight:700;margin-right:auto;display:flex;align-items:center;gap:7px;min-width:0}
+.gch span{font-size:11px;letter-spacing:.06em;color:#8b95a1;white-space:nowrap}.gch em{font-style:normal;font-size:15px;font-weight:700;color:#38c76a;margin-right:3px}.gch em.bad{color:#ff5a5f}
+.gcb{position:relative;height:150px;margin:14px 0 0 40px;display:flex;align-items:stretch;gap:4px}
+.gcb .col{flex:1;position:relative;min-width:0}
+.gcb .gbar{position:absolute;left:0;right:0;border-radius:5px;background:#2fbf5b}.gcb .gbar.no{background:#e5484d}
+.gcb .gbar i{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-style:normal;font-size:10.5px;font-weight:700;color:#fff}
+.gcb .gbar.neg i{bottom:auto;top:3px}
+.gcb .gq{position:absolute;left:2px;right:2px;bottom:0;height:38%;border:2px dashed #8b95a1;border-radius:6px;display:grid;place-items:center;color:#c8d0d8;font-weight:700}
+.gcb .gln{position:absolute;left:-40px;right:0;border-top:2px dashed #f5c518;height:0;z-index:2;pointer-events:none}
+.gcb .gln em{position:absolute;left:0;top:-11px;background:#f5c518;color:#111;font-style:normal;font-weight:800;font-size:11px;border-radius:5px;padding:2px 5px}
+.gcb .gzero{position:absolute;left:0;right:0;border-top:1px solid #39424c}
+.gcf{display:flex;gap:4px;margin:6px 0 0 40px}.gcf span{flex:1;min-width:0;text-align:center;font-size:9.5px;color:#8b95a1;line-height:1.25;overflow:hidden}
+.gcf img{width:16px;height:16px;object-fit:contain;display:block;margin:0 auto 1px}.gcf b{display:block;font-weight:600;color:#c8d0d8;font-size:9.5px}
+.dc{background:#111418;color:#e8edf2;border-radius:12px;margin-top:8px;overflow:hidden;font-size:13.5px}
+.dc .nx{padding:10px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:linear-gradient(90deg,#1a1f25,#2a1518)}
+.dc .nx img{width:18px;height:18px;object-fit:contain}
+.dc table{width:100%;border-collapse:collapse;margin:4px 0 6px}.dc th{font-weight:500;color:#8b95a1;font-size:12px;text-align:right;padding:6px 10px}
+.dc th:first-child,.dc td:first-child{text-align:left}.dc td{padding:5px 10px;text-align:right;font-weight:600;white-space:nowrap}
+.dc td small{display:block;font-weight:400;font-size:10.5px;color:#8b95a1}.dc .hl{background:#1c232b}
+.dc .r1{color:#ff5a5f}.dc .r2{color:#f5a524}.dc .r3{color:#38c76a}
+.dc .key{padding:0 12px 9px;font-size:11.5px;color:#8b95a1}.dtw{overflow-x:auto}
+@media(max-width:420px){.gcb{margin-left:34px;height:130px}.gcf{margin-left:34px}.gcb .gln{left:-34px}.gcb .gbar i,.gcf span{font-size:9px}.gcf{gap:2px}.gcf span{font-size:8px;letter-spacing:-.02em;white-space:nowrap}.dc th,.dc td{padding:5px 6px}}
 .chart b{position:absolute;left:0;right:0;border-top:2px dashed var(--red);height:0}
 .chart b em{position:absolute;right:-24px;top:-9px;font-style:normal;font-size:11px;font-weight:700;color:var(--red);background:#fff;padding:0 3px}
 .chart-cap{margin-right:24px;display:flex;justify-content:space-between;font-size:11px;color:var(--faint)}
@@ -1160,14 +1262,57 @@ function chart(an,L,who){const v=(an&&an.vals||[]).slice().reverse();if(!v.lengt
   return `${who?`<div class="chart-who">${who}</div>`:''}<div class="chart" role="img" aria-label="Last ${v.length} games, oldest first: ${v.join(', ')}. Line ${L}.">
     ${v.map(x=>`<span><span class="cb ${x>=L?'ok':'no'}" style="bottom:${y(Math.min(0,x))}%;height:${Math.max(1.5,Math.abs(x)/span*100).toFixed(1)}%"></span><i class="num" style="bottom:${y(Math.max(0,x))}%">${n1x(x)}</i></span>`).join('')}
     ${lo<0?`<s style="bottom:${y(0)}%"></s>`:''}<b style="bottom:${y(L)}%"><em class="num">${L}</em></b></div><div class="chart-cap"><span>${v.length} games ago</span><span>latest</span></div>`}
+// Ladder leg cards, in the style of the ladder-challenge videos: a game log with the line drawn across, then the
+// opponent's defense ranks for the stat being bet.
+const LOGO_BASE='https://a.espncdn.com/i/teamlogos/';
+const ord=n=>n+(n%100>=11&&n%100<=13?'th':['th','st','nd','rd'][n%10]||'th');
+function gcard(r,an,L,title,lg){const v=(an&&an.vals||[]).slice().reverse(),lab=(an&&an.g||[]).slice(0,v.length).reverse();
+  if(!v.length)return '';
+  const lo=Math.min(0,L,...v),hi=Math.max(L,...v),span=(hi-lo)*1.12||1,y=x=>((x-lo)/span*100).toFixed(1);
+  const l10=v.reduce((a,b)=>a+b,0)/v.length,rate=an.n?an.hits/an.n:0,g=gameOf(r),opp=sideOf(g,r.opp);
+  const em=(x,good)=>`<em class="${good?'':'bad'}">${x}</em>`;
+  return `<div class="gc" role="img" aria-label="${esc(title)}: last ${v.length} games, oldest first: ${v.join(', ')}. Line ${L}.">
+    <div class="gch"><b>${lg?logo(lg.logo,lg.team):''}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</span></b>
+      ${an.avg!=null?`<span>${em(n1x(an.avg),an.avg>=L)}SZN</span>`:''}<span>${em(n1x(+l10.toFixed(1)),l10>=L)}L${v.length}</span><span>${em(pct(rate),rate>=0.5)}HIT</span></div>
+    <div class="gcb">${v.map(x=>{const neg=x<0;return `<span class="col"><span class="gbar${x>=L?'':' no'}${neg?' neg':''}" style="bottom:${y(Math.min(0,x))}%;height:${Math.max(2,Math.abs(x)/span*100).toFixed(1)}%"><i>${n1x(x)}</i></span></span>`}).join('')}
+      <span class="col"><span class="gq">?</span></span>
+      ${lo<0?`<span class="gzero" style="bottom:${y(0)}%"></span>`:''}<span class="gln" style="bottom:${y(L)}%"><em class="num">${L}</em></span></div>
+    <div class="gcf">${v.map((_,k)=>{const b=lab[k];return `<span>${b&&b[1]?`<img src="${LOGO_BASE+esc(b[1])}" alt="" loading="lazy" onerror="this.remove()">`:''}<b>${esc(b&&b[0]||'')}</b>${esc(b&&b[2]||'')}</span>`}).join('')}
+      <span>${opp&&opp.logo?`<img src="${esc(opp.logo)}" alt="" loading="lazy" onerror="this.remove()">`:''}<b>${esc(r.opp)}</b>next</span></div></div>`}
+// which defense column matters for each market
+const NFL_COL={'Pass Yds':'pyd','Rec Yds':'pyd','Rush Yds':'ryd','Receptions':'rec','TDs':'ptd'};
+function dcard(r){const g=gameOf(r);if(!g)return '';
+  const when=new Date(g.date).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}).toUpperCase();
+  const a=sideOf(g,r.team),b=sideOf(g,r.opp);
+  const head=`<div class="nx">Next game: ${esc(when)} &bull; ${a&&a.logo?`<img src="${esc(a.logo)}" alt="" onerror="this.remove()">`:''}<b>${esc(r.team)}</b> vs ${b&&b.logo?`<img src="${esc(b.logo)}" alt="" onerror="this.remove()">`:''}<b>${esc(r.opp)}</b></div>`;
+  const cls=(k,of)=>k<=of/3?'r1':k<=2*of/3?'r2':'r3',cell=(x,of,hl,unit)=>x?`<td class="${cls(x[1],of)}${hl?' hl':''}">${ord(x[1])}<small>${n1x(x[0])}${unit?' '+unit:''}</small></td>`:'<td>&ndash;</td>';
+  let body='';
+  if(r.league==='NFL'){
+    const hl=r.is_team?'pts':NFL_COL[r.label]||'';
+    const cols=[['pyd','P YD'],['ryd','R YD'],['rec','REC'],['ptd','P TD'],['rtd','R TD'],['pts','PTS']];
+    const rows=(r.kind==='game'&&r.tab==='Game total'?[a,b]:[b]).filter(t=>t&&t.d);
+    if(!rows.length)return '';
+    body=`<table><tr><th>Allowed / game</th>${cols.map(c=>`<th${c[0]===hl||(hl==='ptd'&&c[0]==='rtd'&&r.label==='TDs')?' class="hl"':''}>${c[1]}</th>`).join('')}</tr>
+      ${rows.map(t=>`<tr><td>${esc(t.abbr)} D</td>${cols.map(c=>cell(t.d[c[0]],t.d.of,c[0]===hl||(r.label==='TDs'&&c[0]==='rtd'))).join('')}</tr>`).join('')}</table>`;
+  }else{
+    const unit=sportOf(r.league)==='Soccer'||r.league==='NHL'?'goals':'pts';
+    const rows=(r.kind==='game'?[a,b]:[b]).filter(t=>t&&t.d);
+    if(!rows.length)return '';
+    body=`<table><tr><th>Per game</th><th class="hl">${unit==='goals'?'Goals':'Points'} allowed</th><th>${unit==='goals'?'Goals':'Points'} scored</th></tr>
+      ${rows.map(t=>`<tr><td>${esc(t.abbr)}</td>${cell(t.d.pts,t.d.of,true)}${cell(t.d.off,t.d.of,false)}</tr>`).join('')}</table>`;
+  }
+  const of=(b&&b.d||a&&a.d||{}).of;
+  return `<div class="dc">${head}<div class="dtw">${body}</div><div class="key">Rank out of ${of}: 1st allows the least (or scores the most). <span class="r1">Red</span> is a tough matchup for this bet, <span class="r3">green</span> a soft one.</div></div>`}
 function deepLeg(r){const f=facts(r),L=r.line,u=unit(r),fl=flags(r),g=r.kind==='game',p=phat(r);
   const gap=Math.round((p-r.ask)*100),a2=r.an2;
   const vsLabel=r.is_team?`Against ${esc(r.opp)} this season`:`Against ${esc(r.opp)}, last 3 seasons`;
-  return `<li class="deep"><div class="dh"><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(g?r.desc:r.name)}</span></div>
-      <div class="sub">${g?`${esc(r.tab)}, ${esc(r.team)} vs ${esc(r.opp)}`:`${L}+ ${esc(u)}, ${esc(r.team)} vs ${esc(r.opp)}`}, ${esc(r.league)}</div></div>
+  const hits=f.v.filter(x=>x>=L).length;
+  return `<li class="deep"><div class="dh"><div style="min-width:0"><div class="who lt">${logo(r.logo,r.team)}<b>${esc(g?r.desc:`${r.name.split(' ').slice(-1)[0]} ${L}+ ${u}`)}</b>${f.v.length?`<span class="${hits/f.v.length>=0.7?'':'bad'}">Prev. ${hits}/${f.v.length}</span>`:''}</div>
+      <div class="sub">${g?`${esc(r.tab)}, ${esc(r.team)} vs ${esc(r.opp)}`:`${esc(r.name)}, ${esc(r.team)} vs ${esc(r.opp)}`}, ${esc(r.league)}</div></div>
       <a class="c num" href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" title="Open on Kalshi">YES ${cents(r.ask)}¢</a></div>
-    ${chart(r.an,L,a2?`${esc(r.team)}'s games, ${esc(u)}`:g?`${esc(r.team)}'s ${esc(u)}, last ${f.v.length} games`:'')}
-    ${a2?chart(a2,L,`${esc(a2.team)}'s games, ${esc(u)}`):''}
+    ${gcard(r,r.an,L,a2?`${r.team}'s games, ${u}`:g?`${r.team} ${u}`:r.name,r)}
+    ${a2?gcard({...r,team:a2.team,opp:r.team},a2,L,`${a2.team}'s games, ${u}`,null):''}
+    ${dcard(r)}
     <dl class="facts num">
       <dt>${g?'Current run':'Streak'}</dt><dd>${r.streak?`${r.streak} game${r.streak===1?'':'s'} in a row at ${L}+ ${esc(u)}`:`Missed ${L}+ last game`}</dd>
       ${a2&&a2.n?`<dt>${esc(a2.team)}'s games</dt><dd>${a2.hits} of ${a2.n} reached ${L}+ (${pct(a2.hits/a2.n)})</dd>`:''}
@@ -1292,7 +1437,8 @@ function ladderRecord(L){// closing-price shift across every leg, and how many r
 function drawLadder(){
   const L=ladderState(),M=ladderMath(L);
   const rung=M.pending?M.run.length:M.run.length+1;
-  $('count').innerHTML=`<span>Run ${M.runs}, rung ${rung}</span><span class="num">Bankroll ${money(M.bank)}${M.best?`, best run ${M.best} rung${M.best===1?'':'s'}`:''}</span>`;
+  const W=L.steps.filter(st=>st.result==='won').length,Lo=L.steps.filter(st=>st.result==='lost').length;
+  $('count').innerHTML=`<span>Run ${M.runs}, rung ${rung}${W+Lo?` &middot; <b class="num">${W}&ndash;${Lo}</b> all-time`:''}</span><span class="num">Bankroll ${money(M.bank)}${M.best?`, best run ${M.best} rung${M.best===1?'':'s'}`:''}</span>`;
   $('list').className='ladder';
   const cells=M.run.map((st,i)=>`<li class="rung ${st.result==='won'?'won':'cur'}"><b class="num">${i+1}</b><small class="num">${st.result==='won'?money(st.stake*st.pay):'today'}</small></li>`);
   let proj=M.pending?M.pending.stake*M.pending.pay:M.bank;
@@ -1525,7 +1671,9 @@ def selftest():
     assert over_line({"floor_strike": 248.5, "ticker": "X-249"}) == 249 and over_line({"ticker": "X-MUN6"}) == 6
     assert score({"score": {"value": 3.0}}) == 3 and score({"score": "101"}) == 101 and score({}) is None
     assert spread([1, 3, 2]) == dict(avg=2.0, min=1, max=3)
-    assert analysis([30, None, 25.0, 31.5], 26, [27, 20]) == dict(vals=[30, 25, 31.5], hits=2, n=3, vs=[1, 2])
+    assert analysis([30, None, 25.0, 31.5], 26, [27, 20]) == dict(vals=[30, 25, 31.5], hits=2, n=3, avg=28.8, vs=[1, 2])
+    assert analysis([5, None, 7], 6, labels=[["A"], ["B"], ["C"]])["g"] == [["A"], ["C"]]  # labels follow their values
+    assert logo_key("https://a.espncdn.com/i/teamlogos/nfl/500/cin.png") == "nfl/500/cin.png" and md("2026-12-03T18:00Z") == "12/3"
     today = datetime(2026, 12, 13).date()
     watch, results = merge_watch(dict(watch={"OLD": "2026-12-01", "KEEP": "2026-12-10"}, results={"OLD": "yes", "KEEP": "no"}),
                                  ["KEEP", "NEW"], today)
