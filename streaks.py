@@ -840,6 +840,7 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 .facts dt{color:var(--mut)}.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .flags{margin:10px 0 0;padding:8px 10px 8px 26px;background:#fdf0f1;border-left:3px solid var(--red);font-size:13px}.flags li{margin:3px 0}
 .mini{margin-top:4px;font-size:13px}.mini summary{cursor:pointer;color:var(--mut);text-decoration:underline;text-underline-offset:3px;width:max-content}
+.defn p{margin:6px 0 2px;color:var(--ink);max-width:64ch;line-height:1.45}.rec{color:var(--ink);font-weight:700}
 .mini ul{margin:6px 0 0;padding-left:16px;color:var(--ink)}.mini li{margin:3px 0}
 .why1{white-space:normal!important;color:var(--faint)!important}
 .lad p{margin:6px 0}
@@ -1090,13 +1091,15 @@ function drawSlip(){
     <div class="slip-body" id="sbody"${slipOpen?'':' hidden'}>
       ${DROPPED?`<div class="warn">${DROPPED} saved leg${DROPPED===1?' was':'s were'} removed because ${DROPPED===1?'it is':'they are'} no longer on today's page.</div>`:''}
       <ol class="legs">${SLIP.map((r,i)=>`<li class="leg"><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
-        <div class="sub">${r.desc?esc(r.desc):`${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}, ${r.streak} ${r.kind==='h2h'?'meetings':'games'} in a row`}</div></div>
+        <div class="sub">${r.desc?esc(r.desc):`${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}, ${r.streak} ${r.kind==='h2h'?'meetings':'games'} in a row`}</div>${recOf(r)?`<div class="sub num">Season record ${pct(phat(r))} (${recOf(r)} games)</div>`:''}</div>
         <div class="c num">${cents(r.ask)}¢</div><button type="button" data-i="${i}" aria-label="Remove ${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}" title="Remove">×</button></li>`).join('')}</ol>
       ${n<2?'<p class="note">Add at least one more leg to make a parlay.</p>':''}
       <div class="sum num"><span>Combined price, every leg must hit</span><b>${(price*100).toFixed(1)}¢</b>
         <span><label class="stake">Stake $<input type="number" id="stake" min="1" step="1" inputmode="decimal" value="${STAKE}" aria-label="Stake in dollars"></label></span>
-        <b>pays <span class="big" id="ret">${money(STAKE/withFee(price))}</span></b></div>
-      ${(()=>{if(n<2)return '';const q=parlayMath(SLIP);return `<p class="note num">After Kalshi's fee (about ${money(STAKE*fee(price)/withFee(price))} on this stake) it has to hit ${pct(q.c)} of the time to break even.${q.known?` Season records put it at ${pct(q.p)}, an expected ${centsPer(q.ev)} per $1.`:''}${q.kept!=null?` Spread and fee take about ${pct(q.kept)} of what you pay.`:''}</p>`})()}
+        <b>pays <span class="big" id="ret">${money(STAKE/withFee(price))}</span></b>
+        ${(()=>{const q=parlayMath(SLIP);return q.known?`<span>Season record${n>1?', every leg hits':''}</span><b class="rec">${pct(q.p)}</b>`:''})()}</div>
+      ${(()=>{if(n<2)return '';const q=parlayMath(SLIP);return `<p class="note num">After Kalshi's fee (about ${money(STAKE*fee(price)/withFee(price))} on this stake) it has to hit ${pct(q.c)} of the time to break even.${q.known?` That season record means an expected ${centsPer(q.ev)} per $1.`:''}${q.kept!=null?` Spread and fee take about ${pct(q.kept)} of what you pay.`:''}</p>`})()}
+      ${recDef()}
       ${twice.length?`<div class="warn">${twice.map(k=>esc(nm(SLIP.find(r=>r.name===k)))).join(' and ')} ${twice.length===1?'appears':'appear'} more than once. Lines on the same player move together, so Kalshi's real price will be higher than this, or it may not offer the combo.</div>`:''}
       <div class="slip-acts">${TOKEN&&n>1?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers.join(',')}" target="_blank" rel="noopener">Open in Kalshi Helper</a>`:''}
         <button type="button" class="btn${TOKEN?'':' go'}" id="scopy">Copy ${n} ticker${n===1?'':'s'}</button>
@@ -1161,10 +1164,10 @@ function quick(rows){
   const el=$('qp');
   if(rows.filter(r=>r.ask).length<1){el.innerHTML='';return}
   const sugs=TARGETS.map(T=>({T,s:suggest(rows,T)}));
-  el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below, leaving out anyone listed out or doubtful. Tap <b>Add</b> on any streak to build your own.</p>`+
+  el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below, leaving out anyone listed out or doubtful. Tap <b>Add</b> on any streak to build your own.</p>${recDef()}`+
     sugs.map(({T,s},i)=>s?`<div class="sug"><div class="x num">${fmtX(T)}</div>
       <div class="lg">${s.legs.map(r=>`<span>${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}</span>`).join(', ')}
-        <small>${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}${(()=>{const q=parlayMath(s.legs);return q.kept!=null?`; spread and fee take ${pct(q.kept)}`:''})()}</small>
+        <small>${(()=>{const q=parlayMath(s.legs);return `${q.known?`Season record <b class="rec">${pct(q.p)}</b>, Kalshi ${pct(s.price)}. `:''}${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}${q.kept!=null?`; spread and fee take ${pct(q.kept)}`:''}`})()}</small>
         <details class="mini"><summary>Why</summary><ul>${s.legs.map(r=>`<li><b>${esc(nm(r))}</b>: ${reason(r)}.</li>`).join('')}</ul></details></div>
       <div class="pr num"><b>${(s.price*100).toFixed(1)}¢</b><small>pays ${s.pay.toFixed(2)}×</small></div>
       <button type="button" class="btn" data-s="${i}">Use this</button></div>`
@@ -1236,6 +1239,7 @@ function draw(){
 }
 // Reasons for a pick, from the numbers the build saved with each streak (r.an).
 const pct=x=>Math.round(x*100)+'%';
+const pctS=x=>x<0.1?(x*100).toFixed(x<0.01?2:1)+'%':pct(x);
 const unit=r=>lab(r.label);
 function facts(r){const a=r.an||{},v=a.vals||[];
   const inStreak=v.slice(0,Math.min(r.streak,v.length));
@@ -1368,6 +1372,9 @@ function parlayMath(legs){// price, fee, expected value, spread cost and Kelly s
   // a big disagreement with the market is a reason to doubt the record, not to stake more.
   const pf=(p+(m||a))/2;
   return {a,c,p,pf,ev:p*d-1,kept:m?1-m/c:null,kelly:(pf*d-1)/(d-1),known:legs.every(r=>r.an&&r.an.n)}}
+const recOf=r=>r.an&&r.an.n?`${r.an.hits}/${r.an.n}`:'';
+const REC_DEF='How often this would have hit, going only by this season. Each leg starts from how often it reached its line this season. We add one hit and one miss so a short perfect run doesn’t read as a sure thing: 13 of 13 counts as 93%. Game totals and spreads average both teams. Then the legs are multiplied together, because a parlay needs every one. Compare it with the price: a 60¢ parlay has to hit a bit more than 60% of the time to break even once Kalshi’s fee is in, so a season record above that means this season beats Kalshi’s odds. It assumes the season repeats and that legs don’t affect each other, and it doesn’t account for injuries or matchups. Treat it as a guide, not a promise.';
+const recDef=()=>`<details class="mini defn"><summary>What is a season record %?</summary><p>${REC_DEF}</p></details>`;
 const pts=x=>Math.round(x*100)+(Math.round(Math.abs(x)*100)===1?' point':' points');
 const centsPer=x=>(x>=0?'+':'\u2212')+Math.abs(x*100).toFixed(1)+'¢';
 const INJ_LEAGUES=new Set(['NBA','NHL','NFL']);
@@ -1463,7 +1470,7 @@ function drawLadder(){
     pick=ladderPick(S.sport);
     const stake=M.won?M.bank:M.start;
     html+=`<section class="lad"><h3>Today's pick for rung ${rung}</h3>`+(pick?`
-      <p class="num"><b>${(pick.price*100).toFixed(1)}¢, pays ${pick.pay.toFixed(2)}×</b>. ${pick.legs.length} legs. Season records put it at ${pct(pick.prob)}, Kalshi at ${pct(pick.price)}.</p>
+      <p class="num"><b>${(pick.price*100).toFixed(1)}¢, pays ${pick.pay.toFixed(2)}×</b>. ${pick.legs.length} legs. Season record <b class="rec">${pct(pick.prob)}</b>, Kalshi ${pct(pick.price)}.</p>${recDef()}
       <div class="slip-acts">${M.won?`<span class="num">Stake: your bankroll, ${money(stake)}</span>`:`<label class="aim">Starting stake $<input type="number" id="lstake" min="1" step="1" inputmode="decimal" value="${M.start}" aria-label="Starting stake in dollars"></label>`}
         <span class="num">pays about <b id="lret">${money(stake*pick.pay)}</b></span></div>
       <div class="slip-acts"><button type="button" class="btn go" id="llock">Lock in rung ${rung}</button><button type="button" class="btn" id="lslip">Load into slip</button></div>
@@ -1491,12 +1498,13 @@ function drawLongs(rows){
   $('count').innerHTML=`<span>Built from ${priced} streak${priced===1?'':'s'} with a YES price</span><label class="aim">Aim for <input type="number" id="aim" min="10" step="1" inputmode="numeric" value="${esc(AIM)}" placeholder="25" aria-label="Custom target payout, 10 or more">×</label>`;
   $('aim').onchange=e=>{AIM=e.target.value;drawLongs(rows);$('aim').focus()};
   $('list').className='longs';
+  $('count').insertAdjacentHTML('beforeend',recDef());
   const sugs=targets.map(T=>({T,s:priced>=2?suggestLong(rows,T):null}));
   $('list').innerHTML=sugs.map(({T,s},i)=>s?`<section class="long">
     <div class="lh"><div class="x num">${fmtX(T)}</div><div class="pr num"><b>${(s.price*100).toFixed(2)}¢</b><small>pays ${s.pay.toFixed(1)}×</small></div><button type="button" class="btn go" data-s="${i}">Use this</button></div>
     <ol class="ll">${s.legs.map(r=>`<li><span class="sn num">${r.streak}</span><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
       <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}${S.league==='All'?', '+esc(r.league):''}</div><div class="sub why1">${reason(r)}</div></div><span class="c num">${cents(r.ask)}¢</span></li>`).join('')}</ol>
-    <p class="lf">${s.legs.length} legs, shortest streak ${s.min} games. At these prices Kalshi puts the chance that every leg hits at about 1 in ${Math.round(s.pay)}.</p></section>`
+    <p class="lf num">${(()=>{const q=parlayMath(s.legs);return q.known?`Season record <b class="rec">${pctS(q.p)}</b>${q.p>0?`, about 1 in ${Math.max(1,Math.round(1/q.p))}`:''}. `:''})()}Kalshi ${pctS(s.price)}, about 1 in ${Math.round(s.pay)}. ${s.legs.length} legs, shortest streak ${s.min} games.${(()=>{const q=parlayMath(s.legs);return q.known&&q.p>2*s.price?' A record this far above Kalshi usually means the records overstate the chance (many legs, each a little hot), not that Kalshi has it wrong.':''})()}</p></section>`
     :`<section class="long none"><div class="lh"><div class="x num">${fmtX(T)}</div><p>No mix of up to 10 of these streaks pays between ${fmtX(T)} and ${fmtX(+(T*1.25).toFixed(1))}.</p></div></section>`).join('');
   $('list').querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{SLIP=sugs[+b.dataset.s].s.legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=true;store();syncRows();drawSlip()});
 }

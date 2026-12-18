@@ -19,3 +19,5 @@ To rebuild the live page now, open the Actions tab, pick **Streaks page** and cl
 Streaks show past results against Kalshi lines. They are not predictions or betting advice.
 
 Each ladder pick is laid out like a ladder-challenge video: a headline with the previous hit count, a game-log bar chart (green hit, red miss, the line dashed in yellow, opponent and date under each bar, a "?" for the next game) and a next-game defense card. NFL shows per-game yards and touchdowns allowed with league ranks; NBA, NHL and soccer show points or goals allowed and scored. The ladder header keeps an all-time win-loss record.
+
+**Season record %** appears on every suggested parlay, longshot, ladder pick and your own slip (per leg and combined). It is each leg's hit rate this season, with one hit and one miss added so short perfect runs aren't read as certain, multiplied across the legs, and shown next to Kalshi's price. The page explains it under "What is a season record %?".
