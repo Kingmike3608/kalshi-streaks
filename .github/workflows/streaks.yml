@@ -2,9 +2,9 @@ name: Streaks page
 
 on:
   schedule:
-    # Hourly from 10:17 to 00:17 CET (UTC times below). GitHub often drops or delays scheduled runs by
-    # hours, so a run every hour keeps the page current; each one also picks up newly listed Kalshi lines.
-    - cron: "17 9-23 * * *"
+    # Every 15 minutes, around the clock. GitHub often drops or delays scheduled runs, so frequent runs keep
+    # the page current; each one also picks up newly listed Kalshi lines and new settlements.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:  # "Run workflow" button on the Actions tab
   push:
     branches: [main]

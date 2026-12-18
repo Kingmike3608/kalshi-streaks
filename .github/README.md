@@ -2,7 +2,7 @@
 
 A daily page of Kalshi player-prop and goal-line streaks for the NBA, NHL, NFL, EPL, La Liga, Serie A, Bundesliga, Ligue 1 and MLS, club competitions (Champions League, Europa League, Conference League, domestic cups, Libertadores and more) and international soccer (World Cup, Nations League, AFCON, friendlies and more), plus a Games view with each team's last-10 scoring ranges next to Kalshi's game total.
 
-`streaks.py` pulls open markets from Kalshi's public API and game logs from ESPN, then writes a single HTML page. A GitHub Action rebuilds it every hour from 09:17 to 23:17 UTC, and on every push to main, and publishes it on GitHub Pages.
+`streaks.py` pulls open markets from Kalshi's public API and game logs from ESPN, then writes a single HTML page. A GitHub Action rebuilds it every 15 minutes (GitHub sometimes delays or skips scheduled runs) and on every push to main, and publishes it on GitHub Pages.
 
 ```bash
 python3 streaks.py             # build streaks.html locally (Python 3.9+, no extra libraries)
@@ -21,3 +21,5 @@ Streaks show past results against Kalshi lines. They are not predictions or bett
 Each ladder pick is laid out like a ladder-challenge video: a headline with the previous hit count, a game-log bar chart (green hit, red miss, the line dashed in yellow, opponent and date under each bar, a "?" for the next game) and a next-game defense card. NFL shows per-game yards and touchdowns allowed with league ranks; NBA, NHL and soccer show points or goals allowed and scored. The ladder header keeps an all-time win-loss record.
 
 **Season record %** appears on every suggested parlay, longshot, ladder pick and your own slip (per leg and combined). It is each leg's hit rate this season, with one hit and one miss added so short perfect runs aren't read as certain, multiplied across the legs, and shown next to Kalshi's price. The page explains it under "What is a season record %?".
+
+**Live updates**: while a game is on, the page follows it from ESPN every 30 seconds, with no reload: scores on Games, and on every streak, ladder leg and slip leg the live stat against its line (green once it's reached, red if it ends short). Every 5 minutes it checks for a newer build and offers to refresh (it refreshes by itself when you come back to the tab). Kalshi prices only change with a new build, because Kalshi's API doesn't accept requests from web pages.
