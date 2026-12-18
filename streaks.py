@@ -1,4 +1,4 @@
-"""Daily 100% streaks page for Kalshi lines (NBA, NHL, NFL, EPL, La Liga, Ligue 1, MLS, plus the
+"""Daily 100% streaks page for Kalshi lines (NBA, NHL, NFL, EPL, La Liga, Serie A, Bundesliga, Ligue 1, MLS, plus the
 club and international soccer competitions in CUPS and INTL while Kalshi has games open for them).
 
 Takes every open Kalshi player-prop market for today's games (the next 7 days for the NFL),
@@ -67,6 +67,8 @@ LEAGUES = {
     "EPL": dict(path="soccer/eng.1", code="EPL", days=14, min_games=4, soccer=True, series={}),
     "La Liga": dict(path="soccer/esp.1", code="LALIGA", days=14, min_games=4, soccer=True, series={}),
     "Ligue 1": dict(path="soccer/fra.1", code="LIGUE1", days=14, min_games=4, soccer=True, series={}),
+    "Serie A": dict(path="soccer/ita.1", code="SERIEA", days=14, min_games=4, soccer=True, series={}),
+    "Bundesliga": dict(path="soccer/ger.1", code="BUNDESLIGA", days=14, min_games=4, soccer=True, series={}),
     "MLS": dict(path="soccer/usa.1", code="MLS", days=14, min_games=4, soccer=True, series={}),
 }
 # Club and international competitions. A team's form there merges these games with its home league
