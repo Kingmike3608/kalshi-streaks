@@ -1406,7 +1406,7 @@ function verdict(r){if(!r.ask||!BT)return null;
   const g=like(BT.price,r.ask),k=like(BT.streak,x.streak);
   if(!g)return {k:'',h:'Not tested',t:'Too few past streaks at this price to say anything useful.'};
   return {k:g.hi<0?'high':'',h:g.hi<0?'Usually overpriced':g.lo>0?'Usually underpriced':'About fairly priced',
-    t:`${g.n.toLocaleString()} past streaks priced ${cband(g)} hit ${pct(g.hit)} of the time and ${ret(g.ret)} after fees.${k&&k.hi<0?` Streaks this short did worse: they ${ret(k.ret)}.`:''}`}}
+    t:`${g.n.toLocaleString()} past streaks priced ${cband(g)} hit ${pct(g.hit)} of the time and ${ret(g.ret)} after fees.${k&&k.hi<0?` Streaks this short did worse: they ${ret(k.ret)}.`:''}${BT.leagues.length>1?(l=>` ${l[0]} alone: ${l[1].toLocaleString()} streaks hit ${pct(l[4])} at an average price of ${Math.round(l[3]*100)}¢.`)(BT.leagues.find(l=>l[0]===x.league)):''}`}}
 const verdictBox=r=>{const v=verdict(r);return v?`<div class="vd ${v.k}"><b class="vh">${v.h}</b><p class="num">${esc(v.t)}</p><p class="num">${memo(r)}</p></div>`:''};
 // Why, in plain words. Everything here is public, so it explains the price rather than beating it.
 function memo(r){const f=facts(r),L=r.line,u=unit(r),out=[],meet=r.kind==='h2h';
@@ -1604,7 +1604,7 @@ function drawTrack(){
   const [n,,ask,hit,ret,lo,hi]=BT.all,e=BT.edge,p0=x=>Math.round(x*100)+'%',p1=x=>(x*100).toFixed(1)+'%',c0=x=>Math.round(x*100)+'¢',num=x=>x.toLocaleString();
   const sg=x=>(x>=0?'+':'\u2212')+Math.abs(x*100).toFixed(1)+'%',day=d=>new Date(d+'T12:00:00').toLocaleDateString([],{month:'long',day:'numeric'});
   const row=(label,g)=>`<tr><th scope="row">${label}</th><td>${num(g[0])}</td><td>${c0(g[2])}</td><td>${p0(g[3])}</td><td class="${g[5]>0?'up':g[6]<0?'dn':''}"><b>${sg(g[4])}</b><small>${sg(g[5])} to ${sg(g[6])}</small></td></tr>`;
-  const groups=[...BT.streak,...BT.price].map(g=>g.slice(2)),won=groups.filter(g=>g[5]>0).length;
+  const groups=[...[...BT.streak,...BT.price].map(g=>g.slice(2)),...(BT.leagues.length>1?BT.leagues.map(g=>g.slice(1)):[])],won=groups.filter(g=>g[5]>0).length;
   const bar=(label,x,cls)=>`<div class="tb ${cls}"><span>${label}</span><i><b style="width:${(x*100).toFixed(1)}%"></b></i><em class="num">${p0(x)}</em></div>`;
   $('count').innerHTML='';$('list').className='trk';
   $('list').innerHTML=`<section><h2>${hi<0?'Not by themselves':lo>0?'So far, yes':'Too close to call'}</h2>
@@ -1613,7 +1613,8 @@ function drawTrack(){
     ${e?`<section><h2>${e[3]-e[2]<.03?'When the record beats the price, believe the price':'When the record beats the price'}</h2>
     ${bar('Season record said',e[1],'a')}${bar('Kalshi’s price said',e[2],'b')}${bar('They hit',e[3],'c')}
     <p>On <b class="num">${num(e[0])}</b> of those lines the season record sat well above Kalshi's price. They look like the best bets on the page, and they hit ${Math.abs(e[3]-e[2])<.03?'about as often as the price said':e[3]>e[2]?'more often than the price said':'less often than the price said'}.</p></section>`:''}
-    <section><h2>Which streaks cost least</h2><div class="tw"><table class="num"><thead><tr><th>Games in a row</th><th>Lines</th><th>Price</th><th>Hit</th><th>Return</th></tr></thead><tbody>
+    <section><h2>Which streaks cost least</h2>${BT.leagues.length>1?`<div class="tw"><table class="num"><thead><tr><th>League</th><th>Lines</th><th>Price</th><th>Hit</th><th>Return</th></tr></thead><tbody>${BT.leagues.map(([l,...g])=>row(l,g)).join('')}</tbody></table></div>`:''}
+    <div class="tw"><table class="num"><thead><tr><th>Games in a row</th><th>Lines</th><th>Price</th><th>Hit</th><th>Return</th></tr></thead><tbody>
     ${BT.streak.map(([a,b,...g])=>row(b>99?`${a}+`:a===1?`Up to ${b-1}`:`${a} to ${b-1}`,g)).join('')}</tbody></table></div>
     <div class="tw"><table class="num"><thead><tr><th>Asking price</th><th>Lines</th><th>Average</th><th>Hit</th><th>Return</th></tr></thead><tbody>
     ${BT.price.map(([a,b,...g])=>row(`${Math.round(a*100)} to ${b>=1?99:Math.round(b*100)-1}¢`,g)).join('')}</tbody></table></div>
@@ -1623,7 +1624,7 @@ function drawTrack(){
     <p>${BT.adds[2]<0&&BT.adds[3]>0?`Not so far. We added the season record to the asking price and tested the mix on days it had never seen. Its predictions were no more accurate (an error of ${BT.adds[1].toFixed(3)} with the record, ${BT.adds[0].toFixed(3)} without).`:BT.adds[3]<=0?`A little. Adding the season record to the asking price made predictions slightly more accurate on days it had never seen (an error of ${BT.adds[1].toFixed(4)}, down from ${BT.adds[0].toFixed(4)}).`:'No. Adding the season record to the asking price made predictions worse on days it had never seen.'} So this page shows you how similar lines did, and doesn't tell you to take or pass.</p>
     ${(()=>{const t=BT.streak,p=BT.price,long=t[t.length-1][6]>t[0][6],dear=p[p.length-1][8]<0;return long||dear?`<p>If you bet anyway, cost is the one thing you control. ${long?`Streaks of ${t[t.length-1][0]} or more games returned ${sg(t[t.length-1][6])}, against ${sg(t[0][6])} for the shortest ones. `:''}${dear?`Paying ${Math.round(p[p.length-1][0]*100)}¢ or more was poor value: ${sg(p[p.length-1][6])}.`:''}</p>`:''})()}</section>
     <section><h2>What this doesn't cover</h2><ul>
-    <li>Tested so far: ${BT.leagues.map(l=>`${num(l[1])} ${l[0]} player lines`).join(', ')}${BT.lines?`, and ${BT.lines.leagues.map(l=>`${num(l[1])} ${l[0]}`).join(', ')} team lines`:''}. Not tested yet: ${[...['NFL','NHL'].filter(x=>!BT.leagues.some(l=>l[0]===x)),'soccer','head-to-head streaks'].join(', ')}.</li>
+    <li>Tested so far: ${BT.leagues.map(l=>`${num(l[1])} ${l[0]} player lines`).join(', ')}${BT.lines?`, and ${BT.lines.leagues.map(l=>`${num(l[1])} ${l[0]}`).join(', ')} team lines`:''}. Not tested yet: ${(()=>{const has=(t,x)=>t&&t.some(l=>l[0]===x),US=['NBA','NFL','NHL'],p=US.filter(x=>!has(BT.leagues,x)),t=US.filter(x=>!has(BT.lines&&BT.lines.leagues,x)&&!p.includes(x));return [...p,...(t.length?[t.join(' and ')+' team lines']:[]),'soccer','head-to-head streaks'].join(', ')})()}.</li>
     <li>Prices are Kalshi's last hourly quote before each game. What you pay depends on when you buy, and on the prices this page shows being hours old.</li>
     <li>Injury news isn't in the test, because past injury reports aren't published.</li>
     <li>Past results don't decide future ones. The code and method are in <a href="https://github.com/Kingmike3608/kalshi-streaks/blob/main/backtest.py" target="_blank" rel="noopener">backtest.py</a>.</li></ul></section>`}

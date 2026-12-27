@@ -117,14 +117,16 @@ def prop_rows(league):
     for (player, series, event), lines in groups.items():
         day = str(streaks.event_date(event))
         values = [cfg["series"][series][1](g) for d, _, g in logs.get(player, []) if d < day and "Regular Season" in g["_type"]]
-        hit = streaks.best_line(values, lines, cfg["min_games"])
-        if not hit or not starts[event]:
-            continue
-        (line, streak), known = hit, [v for v in values if v is not None]
-        ticker, result, value = lines[line]
-        hits = sum(v >= line for v in known)
-        rows.append(dict(ticker=ticker, day=day, t0=starts[event].most_common(1)[0][0], who=player, kind=series, streak=streak,
-                         n=len(known), rec=(hits + 1) / (len(known) + 2), result=result, value=float(value or 0)))
+        known, options = [v for v in values if v is not None], []
+        for line in sorted(lines, reverse=True):  # best line first, as streaks.best_line picks it
+            streak = streaks.streak(values, line)
+            if streak >= cfg["min_games"]:
+                ticker, result, value = lines[line]
+                hits = sum(v >= line for v in known)
+                options.append(dict(ticker=ticker, streak=streak, n=len(known), rec=(hits + 1) / (len(known) + 2), result=result,
+                                    value=float(value or 0)))
+        if options and starts[event]:
+            rows.append(dict(options[0], day=day, t0=starts[event].most_common(1)[0][0], who=player, kind=series, lower=options[1:]))
     return rows
 
 
@@ -164,29 +166,38 @@ def line_rows(league):
 
 
 def add_prices(name, rows):
-    """Kalshi's last hourly YES bid and ask at or before each start time."""
+    """Kalshi's last hourly YES bid and ask at or before each start time. Kalshi opens extra lines during a game (higher
+    ones when a player runs hot). Those have no quote before the start and were never on the page, so the row falls back
+    to the next line down, as the page would have shown it; dropping the row instead would drop the good games."""
     prices = load(name, {})
     ts = lambda iso: int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp())
-    todo = collections.defaultdict(list)
-    for r in rows:
-        if r["ticker"] not in prices:
-            todo[r["day"]].append((r["ticker"], ts(r["t0"])))
-    batches = [day[i:i + 100] for day in todo.values() for i in range(0, len(day), 100)]
-    for k, batch in enumerate(batches):
-        begin, end = min(t for _, t in batch) - 6 * 3600, max(t for _, t in batch)
-        d = kalshi(f"/markets/candlesticks?market_tickers={','.join(t for t, _ in batch)}&start_ts={begin}&end_ts={end}&period_interval=60")
-        candles = {m["market_ticker"]: m["candlesticks"] for m in d.get("markets", [])}
-        for ticker, start in batch:
-            before = [c for c in candles.get(ticker, []) if c["end_period_ts"] <= start and c["yes_ask"].get("close_dollars")]
-            prices[ticker] = [float(before[-1]["yes_bid"].get("close_dollars") or 0), float(before[-1]["yes_ask"]["close_dollars"])] if before else None
-        if k % 10 == 9 or k == len(batches) - 1:
-            save(name, prices)
-            print(f"  prices: {k + 1} of {len(batches)} batches", file=sys.stderr)
+    while True:
+        todo = collections.defaultdict(list)
+        for r in rows:
+            if r["ticker"] not in prices:
+                todo[r["day"]].append((r["ticker"], ts(r["t0"])))
+        batches = [day[i:i + 100] for day in todo.values() for i in range(0, len(day), 100)]
+        for k, batch in enumerate(batches):
+            begin, end = min(t for _, t in batch) - 6 * 3600, max(t for _, t in batch)
+            d = kalshi(f"/markets/candlesticks?market_tickers={','.join(t for t, _ in batch)}&start_ts={begin}&end_ts={end}&period_interval=60")
+            candles = {m["market_ticker"]: m["candlesticks"] for m in d.get("markets", [])}
+            for ticker, start in batch:
+                before = [c for c in candles.get(ticker, []) if c["end_period_ts"] <= start and c["yes_ask"].get("close_dollars")]
+                prices[ticker] = [float(before[-1]["yes_bid"].get("close_dollars") or 0), float(before[-1]["yes_ask"]["close_dollars"])] if before else None
+            if k % 10 == 9 or k == len(batches) - 1:
+                save(name, prices)
+                print(f"  prices: {k + 1} of {len(batches)} batches", file=sys.stderr)
+        late = [r for r in rows if prices[r["ticker"]] is None and r.get("lower")]
+        if not late:
+            break
+        print(f"  {len(late)} lines opened too late, trying the next one down", file=sys.stderr)
+        for r in late:
+            r.update(r["lower"][0], lower=r["lower"][1:])
     out = []
     for r in rows:
-        p = prices.get(r["ticker"])
+        p = prices[r["ticker"]]
         if p and 0 < p[1] < 1:
-            out.append(dict(r, bid=p[0], ask=p[1]))
+            out.append({**{k: v for k, v in r.items() if k != "lower"}, "bid": p[0], "ask": p[1]})
     return out
 
 
