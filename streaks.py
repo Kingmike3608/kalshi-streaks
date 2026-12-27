@@ -326,7 +326,10 @@ def logo_key(url):
 
 
 def md(iso):
-    """ISO date -> "12/13" for the chart labels."""
+    """ISO date, or an ESPN UTC time -> "12/13" for the chart labels: the US Eastern day it was played, since an
+    8 pm tip-off is already tomorrow in UTC."""
+    if len(iso) > 10:
+        iso = local_day(iso)
     return f"{int(iso[5:7])}/{int(iso[8:10])}" if len(iso) >= 10 else ""
 
 
@@ -1431,7 +1434,7 @@ function autoMark(){let changed=[];
     if(rs.includes('no')){st.result='lost';st.auto=true}else if(rs.length&&rs.every(r=>r==='yes')){st.result='won';st.auto=true}else continue;
     saveLadder(L,sp);changed.push(sp)}
   return changed}
-// Live scores and stats from ESPN while games are on. Prices and streaks come from the page build (every 15 minutes).
+// Live scores and stats from ESPN while games are on. Prices and streaks come from the page build (a few times a day).
 const ESPN_API='https://site.api.espn.com/apis/site/v2/sports/',LIVE={},LIVE_REG={};
 const LIVE_STAT={NBA:{Points:['PTS'],Rebounds:['REB'],Assists:['AST'],'3PTM':['3PT']},NHL:{Goals:['G'],Assists:['A'],Points:['G','A']},
   NFL:{'Pass Yds':['passing.YDS'],'Rush Yds':['rushing.YDS'],'Rec Yds':['receiving.YDS'],Receptions:['receiving.REC'],TDs:['rushing.TD','receiving.TD']}};
@@ -1468,7 +1471,7 @@ async function pollLive(){if(document.hidden)return;const now=Date.now(),want=ne
   paintLive()}
 new MutationObserver(()=>{clearTimeout(window._lvT);window._lvT=setTimeout(()=>{paintLive();if(!window._lvFirst){window._lvFirst=1;pollLive()}},150)}).observe(document.body,{childList:true,subtree:true});
 setInterval(pollLive,30e3);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollLive()});
-// The page is rebuilt every 15 minutes: check for a newer build and offer it (reload by itself if the tab was in the background).
+// The page is rebuilt a few times a day: check for a newer build and offer it (reload by itself if the tab was in the background).
 let NEWER=false;
 async function checkBuild(){if(D.sample||location.protocol==='file:')return;try{
   const t=await (await fetch(location.pathname+'?b='+Date.now(),{cache:'no-store'})).text(),m=t.match(/"built": "([^"]+)"/);
@@ -1515,7 +1518,7 @@ function drawLadder(){
     html+=`<section class="lad"><h3>Rung ${rung} is locked in for ${esc(st.dayLabel||st.date)}</h3>
       <p class="num">${money(st.stake)} on ${st.legs.length} legs at ${(st.price*100).toFixed(1)}¢ pays about <b>${money(st.stake*st.pay)}</b> (${st.pay.toFixed(2)}×) if every leg hits.</p>
       <ul class="legstat">${st.legs.map(l=>{const r=legResult(l);return `<li><span class="ls ${r||'wait'}">${{yes:'Hit',no:'Missed',void:'Voided'}[r]||'Waiting'}</span>${esc(l.desc||nm(l)+' '+l.line+'+ '+lab(l.label))}${r?'':' '+liveTag(l)}${clvText(l)}${r?'':injTag(injOf(D.rows.find(x=>x.ticker===l.ticker)||{}))}</li>`}).join('')}</ul>
-      <p class="lf">${RES?`Kalshi's results as of ${esc(RES_AT)}. `:''}This rung marks itself once Kalshi settles every leg (checked every 15 minutes)${st.legs.some(l=>legResult(l)==='void')?'. A voided leg needs you to decide, so mark it yourself':''}. You can also mark it now.</p>
+      <p class="lf">${RES?`Kalshi's results as of ${esc(RES_AT)}. `:''}This rung marks itself once Kalshi settles every leg (checked each time the page rebuilds, usually every few hours)${st.legs.some(l=>legResult(l)==='void')?'. A voided leg needs you to decide, so mark it yourself':''}. You can also mark it now.</p>
       <div class="slip-acts"><button type="button" class="btn go" id="lwon">Every leg hit</button><button type="button" class="btn" id="llost">A leg missed</button>
       <button type="button" class="btn" id="lslip">Load into slip</button><button type="button" class="btn quiet" id="lundo">Undo lock-in</button></div>
       ${deepParlay(st)}<ol class="deeps">${st.legs.map(deepLeg).join('')}</ol>
@@ -1610,13 +1613,13 @@ addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked every 15 minutes), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Pricing follows "The Quantitative Edge in Sports Pricing" by @holyliquidd: each price is the hit rate it needs to break even; Kalshi's midpoint (between bid and ask) is its own forecast; a season record counts as an edge only when it beats the price by more than one standard error; payouts and expected values take off Kalshi's standard fee (7% × price × (1 − price)); the ladder also needs the whole parlay ahead after that fee; sizing averages the record with Kalshi's price and uses a quarter of the Kelly stake; and each ladder leg's price at lock-in is compared with its last price before the start, checked every 15 minutes. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked each time the page rebuilds, usually every few hours), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Pricing follows "The Quantitative Edge in Sports Pricing" by @holyliquidd: each price is the hit rate it needs to break even; Kalshi's midpoint (between bid and ask) is its own forecast; a season record counts as an edge only when it beats the price by more than one standard error; payouts and expected values take off Kalshi's standard fee (7% × price × (1 − price)); the ladder also needs the whole parlay ahead after that fee; sizing averages the record with Kalshi's price and uses a quarter of the Kelly stake; and each ladder leg's price at lock-in is compared with the last price this page saw before the start. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
 loadResults();setInterval(loadResults,15*60*1000);
 // First-visit tour: points at real parts of the page, one step at a time. Seen once per browser; the link replays it.
 const TOUR=[
-  {t:'Welcome to 100% Streaks',b:'This page checks Kalshi player and team lines for upcoming games against real results, and lists the ones that have hit in every recent game. It rebuilds every 15 minutes, and scores and stats update live while games are on.'},
+  {t:'Welcome to 100% Streaks',b:'This page checks Kalshi player and team lines for upcoming games against real results, and lists the ones that have hit in every recent game. It rebuilds a few times a day (the time is at the top), so check Kalshi for the current price. Scores and stats update live while games are on.'},
   {el:()=>document.querySelector('.row'),t:'Reading a row',b:'The big number is how many games in a row the line has hit, drawn again as tally marks. On the right is Kalshi\u2019s YES price and what it pays. A red OUT or grey GTD tag next to a name is from the injury report. Add puts it in your parlay slip at the bottom of the page; the arrow opens it on Kalshi.'},
   {el:()=>$('kind'),t:'Five views',b:'Recent form counts this season. Head to head counts games against today\u2019s opponent. Games compares each team\u2019s scoring with Kalshi\u2019s total and lists lineups and injuries. Longshots builds parlays paying 10\u00d7 and up. Ladder is a daily 2\u00d7 challenge.'},
   {el:()=>$('tabs'),t:'Narrow it down',b:'Pick a league, then a stat, or search for a player or team. You can sort by streak length, line or price.'},
@@ -1739,6 +1742,7 @@ def selftest():
     assert analysis([30, None, 25.0, 31.5], 26, [27, 20]) == dict(vals=[30, 25, 31.5], hits=2, n=3, avg=28.8, vs=[1, 2])
     assert analysis([5, None, 7], 6, labels=[["A"], ["B"], ["C"]])["g"] == [["A"], ["C"]]  # labels follow their values
     assert logo_key("https://a.espncdn.com/i/teamlogos/nfl/500/cin.png") == "nfl/500/cin.png" and md("2026-12-03T18:00Z") == "12/3"
+    assert md("2026-12-27T00:30Z") == "12/26" and md("2026-12-27") == "12/27" and md("") == ""
     today = datetime(2026, 12, 13).date()
     watch, results = merge_watch(dict(watch={"OLD": "2026-12-01", "KEEP": "2026-12-10"}, results={"OLD": "yes", "KEEP": "no"}),
                                  ["KEEP", "NEW"], today)
@@ -1797,7 +1801,7 @@ def merge_watch(prev, tickers, today):
 
 
 def closing_prices(prev, rows, watch, now):
-    """Last YES ask seen before each followed market's game started (builds run hourly, so up to an hour early).
+    """Last YES ask seen before each followed market's game started (builds run a few times a day, so it can be hours early).
     Compared with the price a ladder leg was locked at, it shows whether the market moved toward the pick."""
     close = {t: v for t, v in (prev.get("close") or {}).items() if t in watch}
     for r in rows:

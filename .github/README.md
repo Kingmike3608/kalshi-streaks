@@ -2,7 +2,7 @@
 
 A daily page of Kalshi player-prop and goal-line streaks for the NBA, NHL, NFL, EPL, La Liga, Serie A, Bundesliga, Ligue 1 and MLS, club competitions (Champions League, Europa League, Conference League, domestic cups, Libertadores and more) and international soccer (World Cup, Nations League, AFCON, friendlies and more), plus a Games view with each team's last-10 scoring ranges next to Kalshi's game total.
 
-`streaks.py` pulls open markets from Kalshi's public API and game logs from ESPN, then writes a single HTML page. A GitHub Action rebuilds it every 15 minutes (GitHub sometimes delays or skips scheduled runs) and on every push to main, and publishes it on GitHub Pages.
+`streaks.py` pulls open markets from Kalshi's public API and game logs from ESPN, then writes a single HTML page. A GitHub Action is scheduled every 15 minutes, but GitHub skips most scheduled runs: in practice it rebuilds 4 or 5 times a day (measured Dec 18 to 26, 2026), and on every push to main, and publishes it on GitHub Pages.
 
 ```bash
 python3 streaks.py             # build streaks.html locally (Python 3.9+, no extra libraries)

@@ -2,8 +2,8 @@ name: Streaks page
 
 on:
   schedule:
-    # Every 15 minutes, around the clock. GitHub often drops or delays scheduled runs, so frequent runs keep
-    # the page current; each one also picks up newly listed Kalshi lines and new settlements.
+    # Asks for every 15 minutes, around the clock. GitHub skips most scheduled runs: from Dec 18 to 26, 2026
+    # it ran 4 or 5 times a day, with a median gap of 5.5 hours. Asking often still beats asking hourly (about 3).
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:  # "Run workflow" button on the Actions tab
   push:
