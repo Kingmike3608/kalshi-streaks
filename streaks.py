@@ -412,8 +412,9 @@ def game_codes(event_ticker, codes):
 
 
 def quote(m):
-    """YES ask and bid in dollars; the bid lets the page find Kalshi's midpoint and the spread you pay."""
-    return dict(ask=float(m.get("yes_ask_dollars") or 0), bid=float(m.get("yes_bid_dollars") or 0))
+    """YES ask and bid in dollars. An ask of $1.00 only means nobody is selling, so it counts as no price."""
+    ask = float(m.get("yes_ask_dollars") or 0)
+    return dict(ask=ask if ask < 1 else 0, bid=float(m.get("yes_bid_dollars") or 0))
 
 
 def over_line(m):
@@ -1815,6 +1816,8 @@ def selftest():
     assert over_line({"floor_strike": 248.5, "ticker": "X-249"}) == 249 and over_line({"ticker": "X-MUN6"}) == 6
     assert score({"score": {"value": 3.0}}) == 3 and score({"score": "101"}) == 101 and score({}) is None
     assert spread([1, 3, 2]) == dict(avg=2.0, min=1, max=3)
+    assert quote({"yes_ask_dollars": "1.0000", "yes_bid_dollars": "0.9000"}) == dict(ask=0, bid=0.9)  # nobody selling
+    assert quote({"yes_ask_dollars": "0.8400", "yes_bid_dollars": "0.8200"}) == dict(ask=0.84, bid=0.82)
     assert analysis([30, None, 25.0, 31.5], 26, [27, 20]) == dict(vals=[30, 25, 31.5], hits=2, n=3, avg=28.8, vs=[1, 2])
     assert analysis([5, None, 7], 6, labels=[["A"], ["B"], ["C"]])["g"] == [["A"], ["C"]]  # labels follow their values
     assert logo_key("https://a.espncdn.com/i/teamlogos/nfl/500/cin.png") == "nfl/500/cin.png" and md("2026-12-03T18:00Z") == "12/3"
