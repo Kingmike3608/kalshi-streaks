@@ -1361,7 +1361,7 @@ function deepLeg(r){const f=facts(r),L=r.line,u=unit(r),fl=flags(r),g=r.kind==='
       ${f.low!=null&&r.streak>1?`<dt>Closest call</dt><dd>${n1x(f.low)} during the streak, ${f.low-L===0?'right on the line':n1x(+(f.low-L).toFixed(1))+' over'}</dd>`:''}
       ${f.vs&&f.vs[1]?`<dt>${vsLabel}</dt><dd>${f.vs[0]} of ${f.vs[1]} games</dd>`:''}
       ${lineupFacts(r)}
-      <dt>Break-even</dt><dd>With the fee it costs ${(withFee(r.ask)*100).toFixed(1)}¢, so it has to hit ${pct(withFee(r.ask))} of the time${r.bid>0?`. The best bid is ${cents(r.bid)}¢`:''}</dd>
+      ${r.ask?`<dt>Break-even</dt><dd>With the fee it costs ${(withFee(r.ask)*100).toFixed(1)}¢, so it has to hit ${pct(withFee(r.ask))} of the time${r.bid>0?`. The best bid is ${cents(r.bid)}¢`:''}</dd>`:''}
       ${meet?'':`<dt>Season record</dt><dd>${pct(p)}${a2?' (both teams averaged)':''}, with one hit and one miss added, give or take ${pts(perr(r))}</dd>`}
     </dl>
     ${fl.length?`<ul class="flags">${fl.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</li>`}
@@ -1396,7 +1396,7 @@ const TRUTH=BT&&BT.edge&&BT.edge[3]-BT.edge[2]<.03&&BT.adds[3]>0?`Season records
 const ret=x=>`${x<0?'lost':'made'} ${Math.abs(x*100).toFixed(1)}%`;
 const cband=g=>`${Math.round(g.a*100)} to ${g.b>=1?99:Math.round(g.b*100)-1}¢`;
 // The straight answer for one line.
-function verdict(r){if(!r.ask||!BT)return null;
+function verdict(r){if(!r.ask)return {k:'',h:'No price right now',t:'Nobody is selling YES on this line at the moment.'};if(!BT)return null;
   const i=injOf(r),x=r.kind==='h2h'?BYKEY.get('form|'+r.ticker):r;
   if(i)return {k:'wait',h:i.lvl==='o'?'Listed out':'Wait for news',t:`On the injury report: ${i.st.toLowerCase()}${i.why?' ('+i.why.toLowerCase()+')':''}. ${i.lvl==='o'?'If a player never enters the game, Kalshi settles the line at a fair price, so it is neither a win nor a loss.':'The price will move one way or the other once that’s settled.'}`};
   if(x&&x.kind==='game'){const l=BT.lines&&BT.lines.leagues.find(l=>l[0]===x.league);
@@ -1417,7 +1417,7 @@ function memo(r){const f=facts(r),L=r.line,u=unit(r),out=[],meet=r.kind==='h2h';
   if(f.vs&&f.vs[1])out.push(`Against ${esc(r.opp)}: ${f.vs[0]} of ${f.vs[1]}.`);
   const b=sideOf(gameOf(r),r.opp),d=b&&b.d;
   if(d&&d.pts&&r.league!=='NFL')out.push(`${esc(r.opp)} ${d.pts[1]<=d.of/3?'is hard to score on':d.pts[1]>2*d.of/3?'gives up a lot':'is about average on defense'} (${ord(d.pts[1])} of ${d.of} in ${r.league==='NHL'||sportOf(r.league)==='Soccer'?'goals':'points'} allowed).`);
-  out.push('All of that is public, so expect it to be in the price already.');
+  if(r.ask)out.push('All of that is public, so expect it to be in the price already.');
   return out.join(' ')}
 function phat(r){const f=a=>(a.hits+1)/(a.n+2),p=f(r.an||{hits:0,n:0});return r.an2?(p+f(r.an2))/2:p}
 // Pricing math, after "The Quantitative Edge in Sports Pricing" (@holyliquidd): turn each price into the hit rate it
