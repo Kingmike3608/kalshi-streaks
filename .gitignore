@@ -4,3 +4,5 @@
 !/.gitignore
 !/streaks.py
 !/.github/
+!/backtest.py
+!/backtest.json

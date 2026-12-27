@@ -578,6 +578,10 @@ def season_chance(row):
     return (f(row["an"]) + f(row["an2"])) / 2 if "an2" in row else f(row["an"])
 
 
+try:  # what backtest.py measured: the Track record tab and the "lines like this" notes (both hidden without it)
+    BACKTEST = json.loads(Path(__file__).with_name("backtest.json").read_text())
+except (OSError, ValueError):
+    BACKTEST = None
 LADDER_MIN_GAMES = 8  # a game line needs this many games of history before the ladder will consider it
 
 
@@ -718,7 +722,7 @@ def render(rows, games, today, built, sample=False):
     sub = {lg: list(NFL_TABS if lg == "NFL" else SOCCER_TABS if c.get("soccer") else (v[0] for v in c["series"].values()))
            for lg, c in LEAGUES.items()}
     data = json.dumps(dict(rows=rows, games=games, sub=sub, leagues=list(LEAGUES), paths={lg: c["path"] for lg, c in LEAGUES.items()},
-                           today=today.strftime("%A, %B %-d"), iso=today.strftime("%Y-%m-%d"), built=built, sample=sample))
+                           today=today.strftime("%A, %B %-d"), iso=today.strftime("%Y-%m-%d"), built=built, sample=sample, bt=BACKTEST))
     return TEMPLATE.replace("__DATA__", data.replace("</", "<\\/"))
 
 
@@ -855,6 +859,14 @@ h1{font:800 clamp(52px,11vw,96px)/.86 var(--disp);margin:0;letter-spacing:-.01em
 @media(prefers-reduced-motion:reduce){.lv.in::before{animation:none}}
 .newbar{position:fixed;left:50%;transform:translateX(-50%);top:10px;z-index:60;background:var(--ink);color:#fff;padding:8px 10px 8px 14px;font-size:14px;display:flex;gap:12px;align-items:center;box-shadow:0 4px 18px rgba(0,0,0,.25);max-width:calc(100vw - 20px)}
 .newbar button{background:#fff;color:var(--ink);border:0;padding:5px 12px;font-weight:600;cursor:pointer}
+.who.wy{background:none;border:0;padding:0;max-width:100%;cursor:pointer;text-align:left}.wy .chev{width:12px;height:12px;flex:none;color:var(--faint);transition:rotate .18s}.wy:hover .chev{color:var(--ink)}.wy[aria-expanded=true] .chev{rotate:180deg}
+.rowwhy{margin:-3px 0 3px;background:var(--row);padding:0 14px 14px}.rowwhy .dh{display:none}.rowwhy .deep{border:0;border-top:1px solid var(--rule);border-radius:0;padding:12px 0 0}
+.vd{border-left:4px solid var(--faint);background:#f6f7f8;padding:10px 14px;margin:0 0 12px}.vd.high{border-color:var(--red)}.vd.wait{border-color:#c98a00}
+.vh{display:block;font:800 24px/1.1 var(--disp)}.vd p{margin:6px 0 0;font-size:14.5px;max-width:66ch}
+.trk{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.trk section{min-width:0;background:var(--row);padding:16px 18px}.trk h2{font:800 26px/1.05 var(--disp);margin:0 0 10px}.trk p{max-width:66ch;margin:10px 0 0}.trk ul{margin:0;padding-left:18px;max-width:66ch}.trk li{margin:5px 0}
+.t3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.t3 b{display:block;font:800 clamp(30px,8.4vw,52px)/1 var(--disp)}.t3 span{color:var(--mut);font-size:13px}
+.tb{display:grid;grid-template-columns:150px 1fr 48px;gap:10px;align-items:center;margin:6px 0;font-size:14px}.tb i{display:block;height:16px;background:#eceff1}.tb i b{display:block;height:100%;background:var(--faint)}.tb.b i b{background:var(--ink)}.tb.c i b{background:var(--red)}.tb em{font-style:normal;font-weight:700;text-align:right}
+.tw{overflow-x:auto;margin-top:12px}.trk table{border-collapse:collapse;width:100%;font-size:14px}.trk th,.trk td{padding:7px 8px 7px 0;text-align:right;border-bottom:1px solid var(--rule);font-weight:400;white-space:nowrap}.trk thead th{color:var(--mut);font-size:12.5px;white-space:normal;vertical-align:bottom}.trk tr>:first-child{text-align:left;font-weight:600}.trk td small{display:block;color:var(--mut);font-size:11.5px}.trk td.up b{color:#11703a}.trk td.dn b{color:#a3121e}
 .defn p{margin:6px 0 2px;color:var(--ink);max-width:64ch;line-height:1.45}.rec{color:var(--ink);font-weight:700}
 .mini ul{margin:6px 0 0;padding-left:16px;color:var(--ink)}.mini li{margin:3px 0}
 .why1{white-space:normal!important;color:var(--faint)!important}
@@ -1041,7 +1053,7 @@ const D=__DATA__;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const TOKEN=new URLSearchParams(location.search).get('token');
-const KINDS={form:'Recent form',h2h:'Head to head',games:'Games',longshot:'Longshots',ladder:'Ladder'};
+const KINDS={form:'Recent form',h2h:'Head to head',games:'Games',longshot:'Longshots',ladder:'Ladder',...(D.bt?{track:'Track record'}:{})};
 let AIM='';
 const S=Object.assign({kind:'form',league:'All',tab:'',q:'',sort:'streak',qpN:4},
   Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
@@ -1113,7 +1125,7 @@ function drawSlip(){
         <span><label class="stake">Stake $<input type="number" id="stake" min="1" step="1" inputmode="decimal" value="${STAKE}" aria-label="Stake in dollars"></label></span>
         <b>pays <span class="big" id="ret">${money(STAKE/withFee(price))}</span></b>
         ${(()=>{const q=parlayMath(SLIP);return q.known?`<span>Season record${n>1?', every leg hits':''}</span><b class="rec">${pct(q.p)}</b>`:''})()}</div>
-      ${(()=>{if(n<2)return '';const q=parlayMath(SLIP);return `<p class="note num">After Kalshi's fee (about ${money(STAKE*fee(price)/withFee(price))} on this stake) it has to hit ${pct(q.c)} of the time to break even.${q.known?` That season record means an expected ${centsPer(q.ev)} per $1.`:''}${q.kept!=null?` Spread and fee take about ${pct(q.kept)} of what you pay.`:''}</p>`})()}
+      ${(()=>{if(n<2)return '';const q=parlayMath(SLIP);return `<p class="note num">After Kalshi's fee (about ${money(STAKE*fee(price)/withFee(price))} on this stake) it has to hit ${pct(q.c)} of the time to break even.${TRUTH?` ${TRUTH} So over time expect to lose about ${Math.abs(q.ev*100).toFixed(1)}¢ per $1, which is Kalshi's fee.`:''}</p>`})()}
       ${recDef()}
       ${twice.length?`<div class="warn">${twice.map(k=>esc(nm(SLIP.find(r=>r.name===k)))).join(' and ')} ${twice.length===1?'appears':'appear'} more than once. Lines on the same player move together, so Kalshi's real price will be higher than this, or it may not offer the combo.</div>`:''}
       <div class="slip-acts">${TOKEN&&n>1?`<a class="btn go" href="/?token=${encodeURIComponent(TOKEN)}#parlay=${tickers.join(',')}" target="_blank" rel="noopener">Open in Kalshi Helper</a>`:''}
@@ -1182,7 +1194,7 @@ function quick(rows){
   el.innerHTML=`<h2>Suggested parlays</h2><p class="hint">Built from the streaks shown below, leaving out anyone listed out or doubtful. Tap <b>Add</b> on any streak to build your own.</p>${recDef()}`+
     sugs.map(({T,s},i)=>s?`<div class="sug"><div class="x num">${fmtX(T)}</div>
       <div class="lg">${s.legs.map(r=>`<span>${esc(nm(r))} ${r.line}+ ${esc(lab(r.label))}</span>`).join(', ')}
-        <small>${(()=>{const q=parlayMath(s.legs);return `${q.known?`Season record <b class="rec">${pct(q.p)}</b>, Kalshi ${pct(s.price)}. `:''}${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}${q.kept!=null?`; spread and fee take ${pct(q.kept)}`:''}`})()}</small>
+        <small>${(()=>{const q=parlayMath(s.legs);return `${q.known?`Season record <b class="rec">${pct(q.p)}</b>, Kalshi ${pct(s.price)}. `:''}${s.legs.length} legs, shortest streak ${s.min} ${S.kind==='h2h'?'meetings':'games'}`})()}</small>
         <details class="mini"><summary>Why</summary><ul>${s.legs.map(r=>`<li><b>${esc(nm(r))}</b>: ${reason(r)}.</li>`).join('')}</ul></details></div>
       <div class="pr num"><b>${(s.price*100).toFixed(1)}¢</b><small>pays ${s.pay.toFixed(2)}×</small></div>
       <button type="button" class="btn" data-s="${i}">Use this</button></div>`
@@ -1208,23 +1220,29 @@ function teamNews(r){// fresh injury news for both teams in a team or game leg
   const g=gameOf(r);if(!g)return [];
   return [r.team,r.opp].map(a=>{const t=sideOf(g,a);const xs=(t&&t.inj||[]).map(i=>injNow(i,gday(g))).filter(i=>fresh(i));
     return xs.length?{abbr:a,xs}:null}).filter(Boolean)}
+function toggleWhy(b){const el=b.closest('.row'),nx=el.nextElementSibling,open=nx&&nx.classList.contains('rowwhy');
+  b.setAttribute('aria-expanded',!open);if(open)return nx.remove();
+  const r=BYKEY.get(el.dataset.k),d=document.createElement('ol');d.className='deeps rowwhy';d.innerHTML=deepLeg(r);el.after(d)}
 function row(r){
   const h2h=S.kind==='h2h';
   return `<article class="row" data-k="${esc(rowKey(r))}">
     <div class="n" title="${r.streak} ${h2h?'meetings':'games'} in a row at ${r.line} or more"><b class="num">${r.streak}</b><small>${h2h?'meetings':'in a row'}</small></div>
-    <div class="main" style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
+    <div class="main" style="min-width:0"><button type="button" class="who wy" aria-expanded="false" title="See the full breakdown">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span><svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div class="prop">${r.line}+ ${esc(lab(r.label))} ${injTag(injOf(r))} ${liveTag(r)}<span>${esc(r.team)} vs ${esc(r.opp)}${r.league==='NFL'?', '+esc(wday(r.day)):''}${S.league==='All'?', '+esc(r.league):''}</span></div></div>
     <div class="marks">${tally(r.streak)}</div>
     <div class="price ${r.ask?'':'none'}">${r.ask?`<b class="num">YES ${cents(r.ask)}¢</b><small class="num">pays ${(1/r.ask).toFixed(2)}×</small>`:'<b>No price yet</b>'}</div>
     <div class="acts"><button type="button" class="add" aria-pressed="false">Add</button><a href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" aria-label="Open ${esc(r.ticker)} on Kalshi" title="Open on Kalshi">${ICON_LINK}</a><button type="button" class="cp" data-t="${esc(r.ticker)}" aria-label="Copy ticker ${esc(r.ticker)}" title="Copy ticker">${ICON_COPY}</button></div>
   </article>`}
 function draw(){
+  if(!KINDS[S.kind])S.kind='form';
   save();
   btns($('kind'),Object.keys(KINDS).map(k=>KINDS[k]),KINDS[S.kind],v=>{S.kind=Object.keys(KINDS).find(k=>KINDS[k]===v);draw()});
   const games=S.kind==='games';
-  $('kick').textContent={h2h:'Kalshi lines a player or team has hit in every recent meeting with today’s opponent, over the last three seasons.',form:'Kalshi lines a player or team has hit in every one of their most recent games this season.',games:'Each team’s last 10 game totals, next to the total Kalshi is offering.',ladder:'One ladder per sport. Bet a parlay paying about 2× once a day and roll the payout into the next rung. It keeps climbing until a rung misses, then starts again from your stake. Picks can mix streaks, winners, spreads and totals, and each one comes with the numbers behind it.',longshot:'Parlays paying 10× or more, built from the longest recent-form streaks. Most longshots lose: the prices below show how rarely Kalshi expects them to hit.'}[S.kind];
+  $('kick').textContent={h2h:'Kalshi lines a player or team has hit in every recent meeting with today’s opponent, over the last three seasons.',form:'Kalshi lines a player or team has hit in every one of their most recent games this season.',games:'Each team’s last 10 game totals, next to the total Kalshi is offering.',ladder:'One ladder per sport. Bet a parlay paying about 2× once a day and roll the payout into the next rung. It keeps climbing until a rung misses, then starts again from your stake. Picks can mix streaks, winners, spreads and totals, and each one comes with the numbers behind it.',track:'We replayed this page day by day against Kalshi’s results, using only what was known before each game.',longshot:'Parlays paying 10× or more, built from the longest recent-form streaks. Most longshots lose: the prices below show how rarely Kalshi expects them to hit.'}[S.kind];
   const longs=S.kind==='longshot',ladder=S.kind==='ladder';
-  $('q').hidden=ladder;
+  $('q').hidden=ladder||S.kind==='track';
+  if(S.kind==='track'){btns($('tabs'),[],'',()=>0);btns($('sub'),[],'',()=>0);$('sort').hidden=true;$('qp').hidden=true;
+    $('title').textContent='Do streaks win?';document.title='Track record · 100% Streaks';return drawTrack()}
   const pool=games?D.games:D.rows.filter(r=>r.kind===(longs||ladder?'form':S.kind));
   if(ladder){const have=SPORTS.filter(sp=>ladderPool(sp).length);if(!have.includes(S.sport))S.sport=have[0]||SPORTS[0];
     btns($('tabs'),SPORTS,S.sport,v=>{S.sport=v;draw()},sp=>ladderPool(sp).length);btns($('sub'),[],'',()=>0);
@@ -1250,6 +1268,7 @@ function draw(){
   $('list').innerHTML=rows.length?rows.map(row).join(''):`<div class="empty">${S.q?`Nothing matches “${esc(S.q)}”. Try a last name or a team abbreviation.`:S.league!=='All'&&D.sub[S.league].includes('Team Goals')&&S.kind==='form'?'No soccer streaks yet. Kalshi lists team-goal and match-goal lines a few days before kickoff.':'No one has hit a Kalshi line in every recent game on this slate.'}</div>`;
   $('list').querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>copy(b.dataset.t,b));
   $('list').querySelectorAll('.add').forEach(b=>b.onclick=()=>toggleLeg(BYKEY.get(b.closest('.row').dataset.k)));
+  $('list').querySelectorAll('.wy').forEach(b=>b.onclick=()=>toggleWhy(b));
   syncRows();
 }
 // Reasons for a pick, from the numbers the build saved with each streak (r.an).
@@ -1292,7 +1311,7 @@ function gcard(r,an,L,title,lg){const v=(an&&an.vals||[]).slice().reverse(),lab=
   const em=(x,good)=>`<em class="${good?'':'bad'}">${x}</em>`;
   return `<div class="gc" role="img" aria-label="${esc(title)}: last ${v.length} games, oldest first: ${v.join(', ')}. Line ${L}.">
     <div class="gch"><b>${lg?logo(lg.logo,lg.team):''}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</span></b>
-      ${an.avg!=null?`<span>${em(n1x(an.avg),an.avg>=L)}SZN</span>`:''}<span>${em(n1x(+l10.toFixed(1)),l10>=L)}L${v.length}</span><span>${em(pct(rate),rate>=0.5)}HIT</span></div>
+      ${an.avg!=null?`<span>${em(n1x(an.avg),an.avg>=L)}${r.kind==='h2h'?'ALL':'SZN'}</span>`:''}<span>${em(n1x(+l10.toFixed(1)),l10>=L)}L${v.length}</span><span>${em(pct(rate),rate>=0.5)}HIT</span></div>
     <div class="gcb">${v.map(x=>{const neg=x<0;return `<span class="col"><span class="gbar${x>=L?'':' no'}${neg?' neg':''}" style="bottom:${y(Math.min(0,x))}%;height:${Math.max(2,Math.abs(x)/span*100).toFixed(1)}%"><i>${n1x(x)}</i></span></span>`}).join('')}
       <span class="col"><span class="gq">?</span></span>
       ${lo<0?`<span class="gzero" style="bottom:${y(0)}%"></span>`:''}<span class="gln" style="bottom:${y(L)}%"><em class="num">${L}</em></span></div>
@@ -1323,26 +1342,26 @@ function dcard(r){const g=gameOf(r);if(!g)return '';
   const of=(b&&b.d||a&&a.d||{}).of;
   return `<div class="dc">${head}<div class="dtw">${body}</div><div class="key">Rank out of ${of}: 1st allows the least (or scores the most). <span class="r1">Red</span> is a tough matchup for this bet, <span class="r3">green</span> a soft one.</div></div>`}
 function deepLeg(r){const f=facts(r),L=r.line,u=unit(r),fl=flags(r),g=r.kind==='game',p=phat(r);
-  const gap=Math.round((p-r.ask)*100),a2=r.an2;
+  const a2=r.an2,meet=r.kind==='h2h';
   const vsLabel=r.is_team?`Against ${esc(r.opp)} this season`:`Against ${esc(r.opp)}, last 3 seasons`;
   const hits=f.v.filter(x=>x>=L).length;
   return `<li class="deep"><div class="dh"><div style="min-width:0"><div class="who lt">${logo(r.logo,r.team)}<b>${esc(g?r.desc:`${r.name.split(' ').slice(-1)[0]} ${L}+ ${u}`)}</b>${f.v.length?`<span class="${hits/f.v.length>=0.7?'':'bad'}">Prev. ${hits}/${f.v.length}</span>`:''}</div>
       <div class="sub">${g?`${esc(r.tab)}, ${esc(r.team)} vs ${esc(r.opp)}`:`${esc(r.name)}, ${esc(r.team)} vs ${esc(r.opp)}`}, ${esc(r.league)} ${liveTag(r)}</div></div>
       <a class="c num" href="${kalshiUrl(r.ticker)}" target="_blank" rel="noopener" title="Open on Kalshi">YES ${cents(r.ask)}¢</a></div>
+    ${verdictBox(r)}
     ${gcard(r,r.an,L,a2?`${r.team}'s games, ${u}`:g?`${r.team} ${u}`:r.name,r)}
     ${a2?gcard({...r,team:a2.team,opp:r.team},a2,L,`${a2.team}'s games, ${u}`,null):''}
     ${dcard(r)}
     <dl class="facts num">
       <dt>${g?'Current run':'Streak'}</dt><dd>${r.streak?`${r.streak} game${r.streak===1?'':'s'} in a row at ${L}+ ${esc(u)}`:`Missed ${L}+ last game`}</dd>
       ${a2&&a2.n?`<dt>${esc(a2.team)}'s games</dt><dd>${a2.hits} of ${a2.n} reached ${L}+ (${pct(a2.hits/a2.n)})</dd>`:''}
-      ${f.n?`<dt>${a2?esc(r.team)+"'s games":'This season'}</dt><dd>${f.hits} of ${f.n} games (${pct(f.rate)})</dd>`:''}
+      ${f.n?`<dt>${a2?esc(r.team)+"'s games":meet?`Against ${esc(r.opp)}`:'This season'}</dt><dd>${f.hits} of ${f.n} games (${pct(f.rate)})</dd>`:''}
       ${f.avg!=null?`<dt>Last ${f.v.length} average</dt><dd>${n1x(+f.avg.toFixed(1))}, ${f.avg>=L?n1x(+(f.avg-L).toFixed(1))+' above':n1x(+(L-f.avg).toFixed(1))+' below'} the line</dd>`:''}
       ${f.low!=null&&r.streak>1?`<dt>Closest call</dt><dd>${n1x(f.low)} during the streak, ${f.low-L===0?'right on the line':n1x(+(f.low-L).toFixed(1))+' over'}</dd>`:''}
       ${f.vs&&f.vs[1]?`<dt>${vsLabel}</dt><dd>${f.vs[0]} of ${f.vs[1]} games</dd>`:''}
       ${lineupFacts(r)}
-      <dt>Break-even</dt><dd>${cents(r.ask)}¢ only pays off if it hits ${pct(r.ask)} of the time${mid(r)?`. Kalshi's midpoint is ${(mid(r)*100).toFixed(1)}¢ (bid ${cents(r.bid)}¢), so the spread costs ${((r.ask-mid(r))*100).toFixed(1)}¢ of that`:''}</dd>
-      <dt>Season record</dt><dd>About ${pct(p)}${a2?' (both teams averaged)':''}, give or take ${pts(perr(r))} (one standard error)</dd>
-      <dt>Edge</dt><dd>${gap>0?`${gap} points over the price, ${edgeOk(r)?'more than the margin of error':'inside the margin of error, so it could be noise'}`:gap<0?`${-gap} points under the price: no edge`:'None: the record matches the price'}. Bought alone, about ${centsPer(p/withFee(r.ask)-1)} per $1 after Kalshi's fee</dd>
+      <dt>Break-even</dt><dd>With the fee it costs ${(withFee(r.ask)*100).toFixed(1)}¢, so it has to hit ${pct(withFee(r.ask))} of the time${r.bid>0?`. The best bid is ${cents(r.bid)}¢`:''}</dd>
+      ${meet?'':`<dt>Season record</dt><dd>${pct(p)}${a2?' (both teams averaged)':''}, with one hit and one miss added, give or take ${pts(perr(r))}</dd>`}
     </dl>
     ${fl.length?`<ul class="flags">${fl.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</li>`}
 function lineupFacts(r){const g=gameOf(r);if(!g)return '';const out=[],day=gday(g);
@@ -1359,16 +1378,46 @@ function deepParlay(p){const legs=p.legs;
   const same=Object.values(games).filter(g=>g.length>1);
   const kinds=[...new Set(legs.map(r=>r.kind==='game'?r.tab.toLowerCase():r.is_team?'team streak':'player streak'))];
   return `<div class="why"><h4>Why this mix</h4><ul>
-    <li>The ladder scores every ${esc(S.sport.toLowerCase())} market it has a season record for: player and team streaks, winners, spreads, game totals and team totals, priced 42¢ to 97¢ with at least 8 games of history. Each gets a chance from its record this season (two made-up games, one hit and one miss, are mixed in so short records don't look perfect). A leg only counts when that chance beats Kalshi's price by more than its own margin of error, and the whole mix has to come out ahead after Kalshi's fee. It then keeps the mix paying 2.00× to 2.40×, one leg per player or game, with the best combined chance.</li>
-    <li>This mix uses ${kinds.join(', ')}.</li>
-    ${(()=>{const q=parlayMath(legs);return `<li class="num">Kalshi prices the parlay at ${(p.price*100).toFixed(1)}¢, a ${pct(p.price)} chance that every leg hits. With Kalshi's fee it costs about ${(q.c*100).toFixed(1)}¢ per $1 of payout, so it has to hit ${pct(q.c)} of the time to break even. Season records multiplied together give ${pct(q.p)}, an expected ${centsPer(q.ev)} per $1 staked. ${q.p-q.c>0.15?'That is a far bigger gap than real edges usually are. Kalshi’s traders see the same records, so a gap this size more likely means the records overstate the chance (a short season, the schedule, this matchup) than that the market is wrong. Treat it as a reason to check each leg, not to stake more.':q.ev>0?'That gap is the case for the pick, but past games don’t decide future ones, and legs are treated as if they don’t affect each other.':'The price already covers what the records show.'}</li>
-    ${q.kept!=null?`<li class="num">Spread and fee: Kalshi's own midpoints multiply to ${(q.c*(1-q.kept)*100).toFixed(1)}¢, so about ${pct(q.kept)} of what you pay goes to the spread and fee rather than the forecast. Every extra leg adds its own spread.</li>`:''}
-    <li class="num">Sizing: the ladder rolls your whole bankroll into each rung, which is a challenge, not a staking plan. ${q.kelly>0?`Taking the season records and Kalshi's price halfway each (${pct(q.pf)}), the Kelly formula cut to a quarter, as most professionals use it because the estimate itself could be off, would stake about ${(q.kelly/4*100).toFixed(1)}% of a bankroll on this.`:'Taking the season records and Kalshi’s price halfway each, the Kelly formula says not to stake it at all.'}</li>`})()}
+    <li>The ladder scores every ${esc(S.sport.toLowerCase())} market it has a season record for: player and team streaks, winners, spreads, game totals and team totals, priced 42¢ to 97¢ with at least 8 games of history. Each gets a chance from its record this season (two made-up games, one hit and one miss, are mixed in so short records don't look perfect). A leg only counts when that chance beats Kalshi's price by more than its own margin of error, and the whole mix has to come out ahead after Kalshi's fee, going by those records. It then keeps the mix paying 2.00× to 2.40×, one leg per player or game, with the best combined chance.</li>
+    <li>This mix uses ${kinds.join(', ')}.</li>${BT&&BT.ladder?`<li class="num">${ladderReplay()}</li>`:''}
+    ${(()=>{const q=parlayMath(legs);return `<li class="num">Kalshi prices the parlay at ${(p.price*100).toFixed(1)}¢, a ${pct(p.price)} chance that every leg hits. With Kalshi's fee it costs about ${(q.c*100).toFixed(1)}¢ per $1 of payout, so it has to hit ${pct(q.c)} of the time to break even. Season records multiplied together give ${pct(q.p)}. ${TRUTH?`${TRUTH} So over time expect to lose about ${Math.abs(q.ev*100).toFixed(1)}¢ per $1, which is Kalshi's fee.`:''}</li>
+    <li class="num">Sizing: the ladder rolls your whole bankroll into each rung, which is a challenge, not a staking plan. With no proven edge, the usual staking formulas say to stake nothing, so only play it with money you're fine losing.</li>`})()}
     ${same.length?same.map(g=>`<li>${g.map(r=>esc(r.desc||nm(r))).join(' and ')} come from the same game, so their results can move together.</li>`).join(''):'<li>No two legs share a game, so one bad game can sink only one leg.</li>'}
     <li>Injury report and lineups are ESPN’s as of ${esc(D.built)}. Players listed out, doubtful or questionable are left out of the ladder, and new injuries on either team are flagged under each leg. Not checked: rest days, travel and weather, or news since that update.</li></ul></div>`}
 // Per-sport ladder pool and pick.
 const SPORTS=['Basketball','Hockey','Football','Soccer'];
 const sportOf=l=>l==='NBA'?'Basketball':l==='NHL'?'Hockey':l==='NFL'?'Football':'Soccer';
+// What past lines like this one did (backtest.py). In that test Kalshi's asking price predicted results as well as anything
+// we could add to it, the season record included, so nothing here claims to know better than the price.
+const BT=D.bt;
+const like=(t,x)=>{const g=t.find(g=>x>=g[0]&&x<g[1]);return g?{a:g[0],b:g[1],n:g[2],hit:g[5],ret:g[6],lo:g[7],hi:g[8]}:null};
+const TRUTH=BT&&BT.edge&&BT.edge[3]-BT.edge[2]<.03&&BT.adds[3]>0?`Season records overstate: when we checked past ${BT.leagues.map(l=>l[0]).join(', ').replace(/, ([^,]*)$/,' and $1')} lines, they hit as often as Kalshi’s price said, whatever their record was.`:'';
+const ret=x=>`${x<0?'lost':'made'} ${Math.abs(x*100).toFixed(1)}%`;
+const cband=g=>`${Math.round(g.a*100)} to ${g.b>=1?99:Math.round(g.b*100)-1}¢`;
+// The straight answer for one line.
+function verdict(r){if(!r.ask||!BT)return null;
+  const i=injOf(r),x=r.kind==='h2h'?BYKEY.get('form|'+r.ticker):r;
+  if(i)return {k:'wait',h:i.lvl==='o'?'Listed out':'Wait for news',t:`On the injury report: ${i.st.toLowerCase()}${i.why?' ('+i.why.toLowerCase()+')':''}. ${i.lvl==='o'?'If a player never enters the game, Kalshi settles the line at a fair price, so it is neither a win nor a loss.':'The price will move one way or the other once that’s settled.'}`};
+  if(x&&x.kind==='game'){const l=BT.lines&&BT.lines.leagues.find(l=>l[0]===x.league);
+    return l?{k:l[7]<0?'high':'',h:l[7]<0?'Usually overpriced':'About fairly priced',t:`${l[1].toLocaleString()} ${x.league} team lines with a strong season record hit ${pct(l[4])} of the time at an average price of ${Math.round(l[3]*100)}¢, and ${ret(l[5])} after fees.`}
+      :{k:'',h:'Not tested',t:`We haven't checked ${x.league} team lines against past results.`}}
+  if(!x||!BT.leagues.some(l=>l[0]===x.league))return {k:'',h:'Not tested',t:`We haven't checked ${x?x.league:'head-to-head'} streaks against past results.`};
+  const g=like(BT.price,r.ask),k=like(BT.streak,x.streak);
+  if(!g)return {k:'',h:'Not tested',t:'Too few past streaks at this price to say anything useful.'};
+  return {k:g.hi<0?'high':'',h:g.hi<0?'Usually overpriced':g.lo>0?'Usually underpriced':'About fairly priced',
+    t:`${g.n.toLocaleString()} past streaks priced ${cband(g)} hit ${pct(g.hit)} of the time and ${ret(g.ret)} after fees.${k&&k.hi<0?` Streaks this short did worse: they ${ret(k.ret)}.`:''}`}}
+const verdictBox=r=>{const v=verdict(r);return v?`<div class="vd ${v.k}"><b class="vh">${v.h}</b><p class="num">${esc(v.t)}</p><p class="num">${memo(r)}</p></div>`:''};
+// Why, in plain words. Everything here is public, so it explains the price rather than beating it.
+function memo(r){const f=facts(r),L=r.line,u=unit(r),out=[],meet=r.kind==='h2h';
+  const season=f.n?`${f.hits} of ${f.n} ${meet?'meetings':'this season'}`:'';
+  if(r.kind==='game')out.push(r.streak>1?`This has hit in ${r.streak} straight ${esc(r.team)} games, and in ${season}.`:`This has hit in ${f.hits} of ${f.n} ${esc(r.team)} games this season.`);
+  else out.push(`${esc(nm(r))}${r.tab==='Match Goals'?'’s games have reached':r.is_team?' have scored':' has reached'} ${L}+ ${esc(u)} in ${r.streak} straight ${meet?'meetings with '+esc(r.opp):'games'}${season&&!meet?`, and in ${season}`:''}.`);
+  if(f.avg!=null&&r.tab!=='Winner')out.push(`The last ${f.v.length} average ${n1x(+f.avg.toFixed(1))}${f.low!=null&&r.streak>1?`, and the closest call was ${n1x(f.low)}${f.low===L?', right on the line':''}`:''}.`);
+  if(f.vs&&f.vs[1])out.push(`Against ${esc(r.opp)}: ${f.vs[0]} of ${f.vs[1]}.`);
+  const b=sideOf(gameOf(r),r.opp),d=b&&b.d;
+  if(d&&d.pts&&r.league!=='NFL')out.push(`${esc(r.opp)} ${d.pts[1]<=d.of/3?'is hard to score on':d.pts[1]>2*d.of/3?'gives up a lot':'is about average on defense'} (${ord(d.pts[1])} of ${d.of} in ${r.league==='NHL'||sportOf(r.league)==='Soccer'?'goals':'points'} allowed).`);
+  out.push('All of that is public, so expect it to be in the price already.');
+  return out.join(' ')}
 function phat(r){const f=a=>(a.hits+1)/(a.n+2),p=f(r.an||{hits:0,n:0});return r.an2?(p+f(r.an2))/2:p}
 // Pricing math, after "The Quantitative Edge in Sports Pricing" (@holyliquidd): turn each price into the hit rate it
 // needs, take Kalshi's fee and spread into account, and only call an edge an edge when it beats the estimate's own error.
@@ -1380,18 +1429,16 @@ function perr(r){// one standard error of the season-record estimate
   const s=a=>{const p=(a.hits+1)/(a.n+2);return Math.sqrt(p*(1-p)/(a.n+2))},e=s(r.an||{hits:0,n:0});
   return r.an2?Math.hypot(e,s(r.an2))/2:e}
 const edgeOk=r=>phat(r)-r.ask>perr(r);                       // the gap beats the estimate's own error
-function parlayMath(legs){// price, fee, expected value, spread cost and Kelly stake for a set of legs
+function parlayMath(legs){// price, cost with the fee, season record and expected return for a set of legs
   const a=legs.reduce((x,r)=>x*r.ask,1),c=withFee(a),p=legs.reduce((x,r)=>x*phat(r),1);
-  const ms=legs.map(mid),m=ms.every(v=>v)?ms.reduce((x,y)=>x*y,1):null,d=1/c;
-  // Kalshi's traders see the same records, so sizing uses the record and the market's midpoint averaged:
-  // a big disagreement with the market is a reason to doubt the record, not to stake more.
-  const pf=(p+(m||a))/2;
-  return {a,c,p,pf,ev:p*d-1,kept:m?1-m/c:null,kelly:(pf*d-1)/(d-1),known:legs.every(r=>r.an&&r.an.n)}}
+  const d=1/c;
+  // When we checked (backtest.py), lines hit as often as their asking price said, whatever the season record was. So the
+  // chance is the price, and over time a bet loses about the fee.
+  return {a,c,p,ev:a*d-1,known:legs.every(r=>r.an&&r.an.n)}}
 const recOf=r=>r.an&&r.an.n?`${r.an.hits}/${r.an.n}`:'';
-const REC_DEF='How often this would have hit, going only by this season. Each leg starts from how often it reached its line this season. We add one hit and one miss so a short perfect run doesn’t read as a sure thing: 13 of 13 counts as 93%. Game totals and spreads average both teams. Then the legs are multiplied together, because a parlay needs every one. Compare it with the price: a 60¢ parlay has to hit a bit more than 60% of the time to break even once Kalshi’s fee is in, so a season record above that means this season beats Kalshi’s odds. It assumes the season repeats and that legs don’t affect each other, and it doesn’t account for injuries or matchups. Treat it as a guide, not a promise.';
+const REC_DEF='How often this would have hit, going only by this season. Each leg starts from how often it reached its line this season. We add one hit and one miss so a short perfect run doesn’t read as a sure thing: 13 of 13 counts as 93%. Game totals and spreads average both teams. Then the legs are multiplied together, because a parlay needs every one. Compare it with the price: a 60¢ parlay has to hit a bit more than 60% of the time to break even once Kalshi’s fee is in.'+(TRUTH?' A season record above the price isn’t a bargain, though. '+TRUTH+' See the Track record tab.':' It assumes the season repeats, so treat it as a guide, not a promise.');
 const recDef=()=>`<details class="mini defn"><summary>What is a season record %?</summary><p>${REC_DEF}</p></details>`;
 const pts=x=>Math.round(x*100)+(Math.round(Math.abs(x)*100)===1?' point':' points');
-const centsPer=x=>(x>=0?'+':'\u2212')+Math.abs(x*100).toFixed(1)+'¢';
 const INJ_LEAGUES=new Set(['NBA','NHL','NFL']);
 function ladderPool(sp){return D.rows.filter(r=>(r.kind==='form'||r.kind==='game')&&sportOf(r.league)===sp&&!injOf(r)&&r.ask>=0.3&&r.ask<=0.97&&r.an&&r.an.n>=8&&(!r.an2||r.an2.n>=8))}
 const entity=r=>r.kind==='game'||r.is_team?'g:'+r.league+'|'+[r.team,r.opp].sort().join('|'):'p:'+r.name;
@@ -1497,9 +1544,8 @@ function ladderRecord(L){// closing-price shift across every leg, and how many r
   if(legs.length){const avg=legs.reduce((x,l)=>x+clv(l),0)/legs.length,up=legs.filter(l=>clv(l)>0).length;
     out.push(`Closing-price check: across ${legs.length} leg${legs.length===1?'':'s'}, Kalshi's price moved ${avg>=0?'up':'down'} ${Math.abs(avg*100).toFixed(1)}¢ on average between lock-in and the start (${up} moved up). ${avg>0?'Markets moving toward the picks is the earliest sign of an edge, well before results can show it.':'Markets moving away from the picks is an early warning, even when rungs hit.'}`)}
   const done=L.steps.filter(st=>st.result==='won'||st.result==='lost');
-  const ests=done.map(st=>{const p=((st.prob||st.legs.reduce((x,l)=>x*phat(l),1))+st.price)/2,c=withFee(st.price);return {e:p/c-1,s:Math.sqrt(p*(1-p))/c}});
-  if(done.length){const e=ests.reduce((x,y)=>x+y.e,0)/ests.length,sd=ests.reduce((x,y)=>x+y.s,0)/ests.length;
-    out.push(`${done.length} settled rung${done.length===1?'':'s'}, ${done.filter(st=>st.result==='won').length} hit. `+(e>0?`At the edge the picks were estimated to have (about ${(e*100).toFixed(1)}% a rung, records and prices averaged), it would take about ${Math.round(Math.pow(2.33*sd/e,2)).toLocaleString()} rungs before a winning record says more than luck.`:'A record this short says almost nothing about skill either way.'))}
+  if(done.length){const won=done.filter(st=>st.result==='won').length,exp=done.reduce((x,st)=>x+st.price,0),sd=Math.sqrt(done.reduce((x,st)=>x+st.price*(1-st.price),0));
+    out.push(`${done.length} settled rung${done.length===1?'':'s'}, ${won} hit. Kalshi's prices implied about ${exp.toFixed(1)}, give or take ${sd.toFixed(1)}, so ${Math.abs(won-exp)<=2*sd?'this is within what luck alone would do':won>exp?'this is better than luck usually manages':'this is worse than bad luck usually explains'}.`)}
   return out.length?`<div class="lf">${out.map(x=>`<p>${x}</p>`).join('')}</div>`:''}
 function drawLadder(){
   const L=ladderState(),M=ladderMath(L);
@@ -1550,6 +1596,36 @@ function drawLadder(){
   if($('lstake'))$('lstake').oninput=e=>{const v=parseFloat(e.target.value);if(v>0){L.start=v;saveLadder(L);$('lret').textContent=money(v*pick.pay)}};
   on('llock',()=>{L.steps.push({date:TODAY,dayLabel:D.today,stake:M.won?M.bank:M.start,legs:pick.legs.map(snap),price:pick.price,pay:pick.pay,prob:pick.prob,min:pick.min,result:null});saveLadder(L);redraw();loadResults()});
 }
+// Track record: what backtest.py found. Every number and claim is read from its output, so a rerun updates the page.
+function ladderReplay(){const l=BT.ladder,day=d=>new Date(d+'T12:00:00').toLocaleDateString([],{month:'short',day:'numeric'});
+  return `We replayed this ladder on ${l.league} lines from ${day(l.from)} to ${day(BT.to)}. It hit ${l.hit} of ${l.rungs} rungs. The season records promised about ${Math.round(l.promised)}, and Kalshi’s prices implied about ${Math.round(l.priced)}. The longest run was ${l.longest} rung${l.longest===1?'':'s'}.`}
+function drawTrack(){
+  const [n,,ask,hit,ret,lo,hi]=BT.all,e=BT.edge,p0=x=>Math.round(x*100)+'%',p1=x=>(x*100).toFixed(1)+'%',c0=x=>Math.round(x*100)+'¢',num=x=>x.toLocaleString();
+  const sg=x=>(x>=0?'+':'\u2212')+Math.abs(x*100).toFixed(1)+'%',day=d=>new Date(d+'T12:00:00').toLocaleDateString([],{month:'long',day:'numeric'});
+  const row=(label,g)=>`<tr><th scope="row">${label}</th><td>${num(g[0])}</td><td>${c0(g[2])}</td><td>${p0(g[3])}</td><td class="${g[5]>0?'up':g[6]<0?'dn':''}"><b>${sg(g[4])}</b><small>${sg(g[5])} to ${sg(g[6])}</small></td></tr>`;
+  const groups=[...BT.streak,...BT.price].map(g=>g.slice(2)),won=groups.filter(g=>g[5]>0).length;
+  const bar=(label,x,cls)=>`<div class="tb ${cls}"><span>${label}</span><i><b style="width:${(x*100).toFixed(1)}%"></b></i><em class="num">${p0(x)}</em></div>`;
+  $('count').innerHTML='';$('list').className='trk';
+  $('list').innerHTML=`<section><h2>${hi<0?'Not by themselves':lo>0?'So far, yes':'Too close to call'}</h2>
+    <div class="t3 num"><div><b>${p1(hit)}</b><span>of streaks hit</span></div><div><b>${(ask*100).toFixed(1)}¢</b><span>average price</span></div><div><b>${sg(ret)}</b><span>return after fees</span></div></div>
+    <p>From ${day(BT.from)} to ${day(BT.to)} this page would have listed <b class="num">${num(n)}</b> ${BT.leagues.map(l=>l[0]).join(', ').replace(/, ([^,]*)$/,' and $1')} player streaks with a price. Buying every one would have ${ret<0?'lost':'made'} ${p1(Math.abs(ret))} after Kalshi's fee.${lo>0?'':` A streak is public, so by the time you see it, it's already in the price.`}</p></section>
+    ${e?`<section><h2>${e[3]-e[2]<.03?'When the record beats the price, believe the price':'When the record beats the price'}</h2>
+    ${bar('Season record said',e[1],'a')}${bar('Kalshi’s price said',e[2],'b')}${bar('They hit',e[3],'c')}
+    <p>On <b class="num">${num(e[0])}</b> of those lines the season record sat well above Kalshi's price. They look like the best bets on the page, and they hit ${Math.abs(e[3]-e[2])<.03?'about as often as the price said':e[3]>e[2]?'more often than the price said':'less often than the price said'}.</p></section>`:''}
+    <section><h2>Which streaks cost least</h2><div class="tw"><table class="num"><thead><tr><th>Games in a row</th><th>Lines</th><th>Price</th><th>Hit</th><th>Return</th></tr></thead><tbody>
+    ${BT.streak.map(([a,b,...g])=>row(b>99?`${a}+`:a===1?`Up to ${b-1}`:`${a} to ${b-1}`,g)).join('')}</tbody></table></div>
+    <div class="tw"><table class="num"><thead><tr><th>Asking price</th><th>Lines</th><th>Average</th><th>Hit</th><th>Return</th></tr></thead><tbody>
+    ${BT.price.map(([a,b,...g])=>row(`${Math.round(a*100)} to ${b>=1?99:Math.round(b*100)-1}¢`,g)).join('')}</tbody></table></div>
+    <p>${won?`${won} of these groups made money by more than luck would explain.`:'None of these groups made money by more than luck would explain.'} Returns are after fees. The small numbers show the range the true return could sit in, since a few weeks is a small sample.</p></section>
+    ${BT.ladder?`<section><h2>The ladder, replayed</h2>${bar('Records promised',BT.ladder.promised/BT.ladder.rungs,'a')}${bar('Prices implied',BT.ladder.priced/BT.ladder.rungs,'b')}${bar('Rungs that hit',BT.ladder.hit/BT.ladder.rungs,'c')}<p class="num">${ladderReplay()}</p></section>`:''}
+    <section><h2>Can we do better than Kalshi's price?</h2>
+    <p>${BT.adds[2]<0&&BT.adds[3]>0?`Not so far. We added the season record to the asking price and tested the mix on days it had never seen. Its predictions were no more accurate (an error of ${BT.adds[1].toFixed(3)} with the record, ${BT.adds[0].toFixed(3)} without).`:BT.adds[3]<=0?`A little. Adding the season record to the asking price made predictions slightly more accurate on days it had never seen (an error of ${BT.adds[1].toFixed(4)}, down from ${BT.adds[0].toFixed(4)}).`:'No. Adding the season record to the asking price made predictions worse on days it had never seen.'} So this page shows you how similar lines did, and doesn't tell you to take or pass.</p>
+    ${(()=>{const t=BT.streak,p=BT.price,long=t[t.length-1][6]>t[0][6],dear=p[p.length-1][8]<0;return long||dear?`<p>If you bet anyway, cost is the one thing you control. ${long?`Streaks of ${t[t.length-1][0]} or more games returned ${sg(t[t.length-1][6])}, against ${sg(t[0][6])} for the shortest ones. `:''}${dear?`Paying ${Math.round(p[p.length-1][0]*100)}¢ or more was poor value: ${sg(p[p.length-1][6])}.`:''}</p>`:''})()}</section>
+    <section><h2>What this doesn't cover</h2><ul>
+    <li>Tested so far: ${BT.leagues.map(l=>`${num(l[1])} ${l[0]} player lines`).join(', ')}${BT.lines?`, and ${BT.lines.leagues.map(l=>`${num(l[1])} ${l[0]}`).join(', ')} team lines`:''}. Not tested yet: ${[...['NFL','NHL'].filter(x=>!BT.leagues.some(l=>l[0]===x)),'soccer','head-to-head streaks'].join(', ')}.</li>
+    <li>Prices are Kalshi's last hourly quote before each game. What you pay depends on when you buy, and on the prices this page shows being hours old.</li>
+    <li>Injury news isn't in the test, because past injury reports aren't published.</li>
+    <li>Past results don't decide future ones. The code and method are in <a href="https://github.com/Kingmike3608/kalshi-streaks/blob/main/backtest.py" target="_blank" rel="noopener">backtest.py</a>.</li></ul></section>`}
 function drawLongs(rows){
   const priced=rows.filter(r=>r.ask&&r.ask<1).length;
   const aim=parseFloat(AIM),targets=[...LONG_TARGETS];
@@ -1564,7 +1640,7 @@ function drawLongs(rows){
     <div class="lh"><div class="x num">${fmtX(T)}</div><div class="pr num"><b>${(s.price*100).toFixed(2)}¢</b><small>pays ${s.pay.toFixed(1)}×</small></div><button type="button" class="btn go" data-s="${i}">Use this</button></div>
     <ol class="ll">${s.legs.map(r=>`<li><span class="sn num">${r.streak}</span><div style="min-width:0"><div class="who">${logo(r.logo,r.team)}<span>${esc(nm(r))}</span></div>
       <div class="sub">${r.line}+ ${esc(lab(r.label))}, ${esc(r.team)} vs ${esc(r.opp)}${S.league==='All'?', '+esc(r.league):''}</div><div class="sub why1">${reason(r)}</div></div><span class="c num">${cents(r.ask)}¢</span></li>`).join('')}</ol>
-    <p class="lf num">${(()=>{const q=parlayMath(s.legs);return q.known?`Season record <b class="rec">${pctS(q.p)}</b>${q.p>0?`, about 1 in ${Math.max(1,Math.round(1/q.p))}`:''}. `:''})()}Kalshi ${pctS(s.price)}, about 1 in ${Math.round(s.pay)}. ${s.legs.length} legs, shortest streak ${s.min} games.${(()=>{const q=parlayMath(s.legs);return q.known&&q.p>2*s.price?' A record this far above Kalshi usually means the records overstate the chance (many legs, each a little hot), not that Kalshi has it wrong.':''})()}</p></section>`
+    <p class="lf num">${(()=>{const q=parlayMath(s.legs);return q.known?`Season record <b class="rec">${pctS(q.p)}</b>${q.p>0?`, about 1 in ${Math.max(1,Math.round(1/q.p))}`:''}. `:''})()}Kalshi ${pctS(s.price)}, about 1 in ${Math.round(s.pay)}. ${s.legs.length} legs, shortest streak ${s.min} games.${TRUTH?' '+TRUTH:''}</p></section>`
     :`<section class="long none"><div class="lh"><div class="x num">${fmtX(T)}</div><p>No mix of up to 10 of these streaks pays between ${fmtX(T)} and ${fmtX(+(T*1.25).toFixed(1))}.</p></div></section>`).join('');
   $('list').querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{SLIP=sugs[+b.dataset.s].s.legs.slice(0,MAX_LEGS);DROPPED=0;slipOpen=true;store();syncRows();drawSlip()});
 }
@@ -1613,19 +1689,19 @@ addEventListener('hashchange',()=>{Object.assign(S,{kind:'form',league:'All',tab
   $('q').value=S.q;$('sort').value=S.sort;draw()});
 $('q').oninput=e=>{S.q=e.target.value;draw()};
 $('sort').onchange=e=>{S.sort=e.target.value;draw()};
-$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked each time the page rebuilds, usually every few hours), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Pricing follows "The Quantitative Edge in Sports Pricing" by @holyliquidd: each price is the hit rate it needs to break even; Kalshi's midpoint (between bid and ask) is its own forecast; a season record counts as an edge only when it beats the price by more than one standard error; payouts and expected values take off Kalshi's standard fee (7% × price × (1 − price)); the ladder also needs the whole parlay ahead after that fee; sizing averages the record with Kalshi's price and uses a quarter of the Kelly stake; and each ladder leg's price at lock-in is compared with the last price this page saw before the start. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
+$('foot').textContent=`Updated ${D.built}. Recent form counts this season's most recent games in a row at or above the Kalshi line. Head to head counts the most recent meetings in a row with today's opponent over the last three seasons, playoffs included. Each row shows the highest line that qualifies. Soccer streaks use Kalshi team-goal and match-goal lines, which Kalshi lists a few days before kickoff. Each sport has its own ladder challenge, which picks from streaks, winners, spreads, game totals and team totals using each market's record this season against Kalshi's price, stakes it each day and rolls the payout into the next rung until one misses, then starts again; each rung marks itself from Kalshi's public settlement results (checked each time the page rebuilds, usually every few hours), or you can mark it yourself, and it is saved in this browser. Pick reasons use each streak's last 10 games, its hit rate this season and its record against today's opponent. Pricing follows "The Quantitative Edge in Sports Pricing" by @holyliquidd: each price is the hit rate it needs to break even; payouts take off Kalshi's standard fee (7% × price × (1 − price)); the ladder only uses legs whose season record beats the price by more than one standard error; and each ladder leg's price at lock-in is compared with the last price this page saw before the start. The Track record tab replays this page day by day against Kalshi's settled markets, and the notes on past lines like each streak come from it. Injuries come from ESPN's NBA, NHL and NFL injury reports, along with NHL starting goalies and soccer starting lineups (posted about an hour before kickoff), all as of the last update: suggested parlays and longshots leave out players listed out or doubtful, and the ladder leaves out anyone on the report. Longshots use recent-form streaks, one leg per player and up to 10 legs, paying up to 25% over each target: the search starts with only the longest streaks and lets shorter ones in until the target can be reached, then takes the fewest legs. Club competitions count each team's games in that competition and its home league; international competitions count every national-team match. Games shows each team's last 10 games: the bar runs from the lowest to the highest game total with the average marked, and the projection blends each side's scoring with what the other side allows. "Pays" is 1 divided by the YES price, before fees. None of this is a prediction.`;
 draw();
 drawSlip();
 loadResults();setInterval(loadResults,15*60*1000);
 // First-visit tour: points at real parts of the page, one step at a time. Seen once per browser; the link replays it.
 const TOUR=[
   {t:'Welcome to 100% Streaks',b:'This page checks Kalshi player and team lines for upcoming games against real results, and lists the ones that have hit in every recent game. It rebuilds a few times a day (the time is at the top), so check Kalshi for the current price. Scores and stats update live while games are on.'},
-  {el:()=>document.querySelector('.row'),t:'Reading a row',b:'The big number is how many games in a row the line has hit, drawn again as tally marks. On the right is Kalshi\u2019s YES price and what it pays. A red OUT or grey GTD tag next to a name is from the injury report. Add puts it in your parlay slip at the bottom of the page; the arrow opens it on Kalshi.'},
-  {el:()=>$('kind'),t:'Five views',b:'Recent form counts this season. Head to head counts games against today\u2019s opponent. Games compares each team\u2019s scoring with Kalshi\u2019s total and lists lineups and injuries. Longshots builds parlays paying 10\u00d7 and up. Ladder is a daily 2\u00d7 challenge.'},
+  {el:()=>document.querySelector('.row'),t:'Reading a row',b:'The big number is how many games in a row the line has hit, drawn again as tally marks. Tap the name for the full breakdown: every recent game, the matchup, and how past lines like it did. On the right is Kalshi\u2019s YES price and what it pays. A red OUT or grey GTD tag next to a name is from the injury report. Add puts it in your parlay slip at the bottom of the page; the arrow opens it on Kalshi.'},
+  {el:()=>$('kind'),t:D.bt?'Six views':'Five views',b:'Recent form counts this season. Head to head counts games against today\u2019s opponent. Games compares each team\u2019s scoring with Kalshi\u2019s total and lists lineups and injuries. Longshots builds parlays paying 10\u00d7 and up. Ladder is a daily 2\u00d7 challenge.'+(D.bt?' Track record shows whether streaks like these have beaten Kalshi\u2019s prices.':'')},
   {el:()=>$('tabs'),t:'Narrow it down',b:'Pick a league, then a stat, or search for a player or team. You can sort by streak length, line or price.'},
   {el:()=>{const q=$('qp');return q&&!q.hidden&&q.innerHTML?q:null},t:'Ready-made parlays',b:'Suggested parlays near 1.5\u00d7, 2\u00d7, 3\u00d7 and 5\u00d7 are built from the streaks on screen. Tap Why to see the reasons, or Use this to load one into your slip.'},
   {el:()=>$('kind').children[4],t:'The ladder challenge',b:'One ladder per sport. Each day it picks a parlay paying about 2\u00d7 and explains every leg: its last 10 games, its record this season and how that compares with Kalshi\u2019s price. Win, and the payout rides on the next rung.'},
-  {t:'Before you bet',b:'Streaks are past results, not predictions. Prices are before fees. Injury tags and lineups come from ESPN as of the last update, so check the news right before you bet. You can replay this tour from the link under the title.'}];
+  {t:'Before you bet',b:'Streaks are past results, not predictions, and Kalshi\u2019s prices already count them. Prices are before fees. Injury tags and lineups come from ESPN as of the last update, so check the news right before you bet. You can replay this tour from the link under the title.'}];
 let TI=0,tourBack=null;
 function tourShow(i){
   const steps=TOUR.filter(st=>!st.el||st.el());TI=Math.max(0,Math.min(i,steps.length-1));const st=steps[TI],el=st.el&&st.el();
