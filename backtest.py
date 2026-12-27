@@ -216,10 +216,11 @@ def span(rows, measure, draws=600):
 
 
 def group(rows):
-    """[lines, season record, price, hit rate, return after fee, low, high]"""
+    """[lines, season record, price, hit rate, return after fee, low, high]. Record, price and hit rate cover the lines
+    whose player played, so they compare like with like; the return also counts refunds when one sat out."""
     played = [r for r in rows if r["result"] in ("yes", "no")]
     mean = lambda xs: sum(xs) / len(xs)
-    return [len(rows), mean([r["rec"] for r in rows]), mean([r["ask"] for r in rows]), mean([value(r) for r in played]),
+    return [len(rows), mean([r["rec"] for r in played]), mean([r["ask"] for r in played]), mean([value(r) for r in played]),
             returned(rows), *span(rows, returned)]
 
 
